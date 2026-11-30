@@ -492,7 +492,10 @@ fun LiveVoiceChatScreen(
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             SathiScreenShareService.startService(context, result.resultCode, data)
-            if (Settings.canDrawOverlays(context) && !SathiFloatingService.isRunning.value) {
+            if (localSettings.autoVirtualWindowEnabled &&
+                Settings.canDrawOverlays(context) &&
+                !SathiFloatingService.isRunning.value
+            ) {
                 toggleFloatingOverlay(context, currentlyRunning = false) {}
             }
             val msg = if (language == SathiLanguage.BN) {

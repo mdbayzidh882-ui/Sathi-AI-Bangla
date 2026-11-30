@@ -234,6 +234,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun HomeVoiceScreen(
     viewModel: SathiViewModel,
+    screenShareTriggerTick: Int = 0,
     onOpenAdminPanel: () -> Unit = {},
     onOpenThemes: () -> Unit = {},
     onOpenLive: () -> Unit = {},
@@ -349,7 +350,7 @@ fun HomeVoiceScreen(
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             SathiScreenShareService.startService(context, result.resultCode, data)
-            if (Settings.canDrawOverlays(context) && !floatingRunning) {
+            if (localSettings.autoVirtualWindowEnabled && Settings.canDrawOverlays(context) && !floatingRunning) {
                 toggleFloatingOverlay(context, currentlyRunning = false) {}
             }
             val msg = if (language == SathiLanguage.BN) {
@@ -358,6 +359,16 @@ fun HomeVoiceScreen(
                 "Screen Share is now active! Switch to any app and tap 'Look at Screen' in the floating bubble or right here."
             }
             viewModel.speakMessage(msg, SathiMood.HAPPY)
+        }
+    }
+
+    LaunchedEffect(screenShareTriggerTick) {
+        if (screenShareTriggerTick > 0) {
+            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+            if (mgr != null) {
+                MainActivity.suppressNextAutoVirtualWindow()
+                screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+            }
         }
     }
 
@@ -2776,16 +2787,36 @@ private fun SathiVoiceOrbBar(
                     FilledTonalIconButton(
                         onClick = onToggleMute,
                         modifier = Modifier
-                            .size(48.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .testTag("mute_live_mic_button"),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = if (muted) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
+                            containerColor = if (muted) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            }
                         )
                     ) {
-                        Icon(
-                            imageVector = if (muted) Icons.Default.MicOff else Icons.Default.Mic,
-                            contentDescription = if (muted) "Unmute microphone" else "Mute microphone"
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = if (muted) Icons.Default.Mic else Icons.Default.MicOff,
+                                contentDescription = if (muted) "Unmute microphone" else "Mute microphone",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (muted) {
+                                    if (language == SathiLanguage.BN) "চালু" else "Unmute"
+                                } else {
+                                    if (language == SathiLanguage.BN) "মিউট" else "Mute"
+                                },
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     FilledIconButton(
@@ -2896,9 +2927,9 @@ private fun SathiVoiceOrbBar(
 
         val statusLabel = when {
             micConflictDetected -> if (language == SathiLanguage.BN) {
-                "স্ক্রিন রেকর্ডার বা অন্য অ্যাপ মাইক ব্যবহার করছে — অপেক্ষা করছি..."
+                "স্ক্রিন রেকর্ডার মাইক ধরে রেখেছে — আবার চেষ্টা করছি, বা নিচে লিখুন"
             } else {
-                "Another app (e.g. Screen Recorder) holds the mic — retrying..."
+                "Screen Recorder holds the mic — retrying, or type below"
             }
             thinking -> if (language == SathiLanguage.BN) "সাথী ভাবছে..." else "Sathi is thinking..."
             muted && liveActive -> if (language == SathiLanguage.BN) "মাইক মিউট আছে • চালু করতে মাইক চাপুন" else "Mic muted • Tap mic to unmute"

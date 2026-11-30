@@ -532,12 +532,15 @@ class ExampleRobolectricTest {
             )
         )
 
-        // 2. Day / Night & Ocean Dark Glass theme preference defaults to NIGHT + OCEAN + Auto Virtual Window and switches cleanly
+        // 2. Day / Night & Ocean Dark Glass theme preference defaults to NIGHT + OCEAN + Auto Virtual Window OFF and switches cleanly
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = com.example.core.SathiPreferences(context)
         assertEquals(com.example.core.SathiThemeMode.NIGHT, prefs.settingsFlow.first().themeMode)
         assertEquals(com.example.core.SathiColorTheme.OCEAN, prefs.settingsFlow.first().colorTheme)
+        assertFalse(prefs.settingsFlow.first().autoVirtualWindowEnabled)
+        prefs.setAutoVirtualWindowEnabled(true)
         assertTrue(prefs.settingsFlow.first().autoVirtualWindowEnabled)
+        prefs.setAutoVirtualWindowEnabled(false)
         prefs.setThemeMode(com.example.core.SathiThemeMode.DAY)
         assertEquals(com.example.core.SathiThemeMode.DAY, prefs.settingsFlow.first().themeMode)
         prefs.setThemeMode(com.example.core.SathiThemeMode.NIGHT)
@@ -1292,5 +1295,41 @@ class ExampleRobolectricTest {
         assertTrue(ranked.none { it.contains("gemini-2.0") })
         assertTrue(ranked.first().startsWith("gemini-3"))
         assertTrue(ranked.contains("gemini-2.5-flash"))
+    }
+
+    @Test
+    fun `voice controller live session, mute toggle, and speak queueing stay responsive`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val captured = mutableListOf<String>()
+        val controller = com.example.data.VoiceController(context) { transcript ->
+            captured.add(transcript)
+        }
+        try {
+            controller.startLiveSession(SathiLanguage.BN, preferOffline = false)
+            assertTrue(controller.state.value.liveSessionActive)
+            assertFalse(controller.state.value.muted)
+
+            controller.setMuted(true)
+            assertTrue(controller.state.value.muted)
+
+            controller.setMuted(false)
+            assertFalse(controller.state.value.muted)
+
+            controller.commitPartialOrRestartListening(SathiLanguage.BN, preferOffline = false)
+            assertFalse(controller.state.value.muted)
+
+            controller.speak(
+                text = "**সাথী কেমন আছো?** https://example.com",
+                language = SathiLanguage.BN,
+                voiceProfile = com.example.model.SathiVoiceProfile.FEMALE,
+                mood = com.example.model.SathiMood.WARM,
+                autoResumeLiveAfter = true
+            )
+            controller.stopLiveSession()
+            assertFalse(controller.state.value.liveSessionActive)
+            assertFalse(controller.state.value.muted)
+        } finally {
+            controller.release()
+        }
     }
 }

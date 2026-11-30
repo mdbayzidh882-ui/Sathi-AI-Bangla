@@ -484,7 +484,10 @@ class SathiViewModel(
 
     private fun ensureFloatingOrbStartedForExternalApp() {
         try {
-            if (Settings.canDrawOverlays(appContext) && !SathiFloatingService.isRunning.value) {
+            if (localSettings.value.autoVirtualWindowEnabled &&
+                Settings.canDrawOverlays(appContext) &&
+                !SathiFloatingService.isRunning.value
+            ) {
                 val intent = Intent(appContext, SathiFloatingService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     appContext.startForegroundService(intent)
@@ -718,12 +721,19 @@ class SathiViewModel(
         val lang = currentLanguage()
         val offline = isUsingOfflineMode()
         when {
+            vs.muted -> {
+                voiceController.setMuted(false)
+            }
             vs.speaking -> {
                 // Instant Barge-in / Interruption while keeping Live Session flowing
                 voiceController.interruptAndListen(lang, offline)
             }
             vs.listening -> {
-                voiceController.stopListening()
+                if (vs.liveSessionActive && vs.autoVoiceEnabled) {
+                    voiceController.commitPartialOrRestartListening(lang, offline)
+                } else {
+                    voiceController.stopListening()
+                }
             }
             else -> {
                 // One tap enters Gemini Live-style continuous voice mode
@@ -2208,21 +2218,6 @@ class SathiViewModel(
                     val headlines = runCatching { webSearchService.searchWeb(q, lang) }.getOrDefault(emptyList())
                     if (headlines.isNotEmpty()) {
                         _todayHeadlines.value = headlines.take(5)
-                    }
-                }
-                if (localSettings.value.backgroundAssistantEnabled &&
-                    Settings.canDrawOverlays(context) &&
-                    !SathiFloatingService.isRunning.value
-                ) {
-                    runCatching {
-                        val intent = Intent(context, SathiFloatingService::class.java).apply {
-                            action = SathiFloatingService.ACTION_DOCK_ON_APP_OPEN
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            context.startForegroundService(intent)
-                        } else {
-                            context.startService(intent)
-                        }
                     }
                 }
                 preferences.recordBackgroundSyncTimestamp()

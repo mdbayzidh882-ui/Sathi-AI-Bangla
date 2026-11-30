@@ -51,13 +51,18 @@ import com.example.ui.theme.SathiTheme
 
 class MainActivity : ComponentActivity() {
     private var wakeTriggerTick by mutableIntStateOf(0)
-    private var autoVirtualWindowEnabled: Boolean = true
+    private var screenShareTriggerTick by mutableIntStateOf(0)
+    private var autoVirtualWindowEnabled: Boolean = false
     private var skipAutoWindowOnce: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.getBooleanExtra(SathiWakeWordService.EXTRA_WAKE_TRIGGERED, false) == true) {
             wakeTriggerTick++
+        }
+        if (intent?.getBooleanExtra(SathiFloatingService.EXTRA_START_SCREEN_SHARE, false) == true) {
+            intent?.removeExtra(SathiFloatingService.EXTRA_START_SCREEN_SHARE)
+            screenShareTriggerTick++
         }
 
         enableEdgeToEdge()
@@ -161,6 +166,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         SathiAppNavigation(
                             wakeTriggerTick = wakeTriggerTick,
+                            screenShareTriggerTick = screenShareTriggerTick,
                             isDarkTheme = effectiveDark,
                             colorTheme = settings.colorTheme
                         )
@@ -217,6 +223,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra(SathiWakeWordService.EXTRA_WAKE_TRIGGERED, false)) {
             wakeTriggerTick++
+        }
+        if (intent.getBooleanExtra(SathiFloatingService.EXTRA_START_SCREEN_SHARE, false)) {
+            intent.removeExtra(SathiFloatingService.EXTRA_START_SCREEN_SHARE)
+            screenShareTriggerTick++
         }
     }
 

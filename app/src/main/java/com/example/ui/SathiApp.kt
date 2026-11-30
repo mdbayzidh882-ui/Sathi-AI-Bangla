@@ -97,6 +97,7 @@ private enum class SathiDestination(
 @Composable
 fun SathiAppNavigation(
     wakeTriggerTick: Int = 0,
+    screenShareTriggerTick: Int = 0,
     isDarkTheme: Boolean = true,
     colorTheme: SathiColorTheme = SathiColorTheme.OCEAN
 ) {
@@ -105,6 +106,7 @@ fun SathiAppNavigation(
         userEmail = SathiLocalRepository.OWNER_EMAIL,
         displayName = SathiLocalRepository.OWNER_DEFAULT_NAME,
         wakeTriggerTick = wakeTriggerTick,
+        screenShareTriggerTick = screenShareTriggerTick,
         isDarkTheme = isDarkTheme,
         colorTheme = colorTheme
     )
@@ -116,6 +118,7 @@ private fun SathiMainShell(
     userEmail: String,
     displayName: String,
     wakeTriggerTick: Int,
+    screenShareTriggerTick: Int,
     isDarkTheme: Boolean,
     colorTheme: SathiColorTheme
 ) {
@@ -169,6 +172,13 @@ private fun SathiMainShell(
             selectedTab = SathiDestination.VOICE
             showAdminPanel = false
             viewModel.onWakeWordTriggered()
+        }
+    }
+
+    LaunchedEffect(screenShareTriggerTick) {
+        if (screenShareTriggerTick > 0) {
+            selectedTab = SathiDestination.VOICE
+            showAdminPanel = false
         }
     }
 
@@ -230,6 +240,7 @@ private fun SathiMainShell(
                         selectedTab = selectedTab,
                         animationStyle = activeAnimStyle,
                         viewModel = viewModel,
+                        screenShareTriggerTick = screenShareTriggerTick,
                         openLookAndFeelInitially = openLookAndFeelInSettings,
                         onOpenThemes = {
                             openLookAndFeelInSettings = true
@@ -407,6 +418,7 @@ private fun SathiMainShell(
                     selectedTab = selectedTab,
                     animationStyle = activeAnimStyle,
                     viewModel = viewModel,
+                    screenShareTriggerTick = screenShareTriggerTick,
                     openLookAndFeelInitially = openLookAndFeelInSettings,
                     onOpenThemes = {
                         openLookAndFeelInSettings = true
@@ -435,6 +447,7 @@ private fun SathiTabContent(
     selectedTab: SathiDestination,
     animationStyle: SathiAnimationStyle,
     viewModel: SathiViewModel,
+    screenShareTriggerTick: Int,
     openLookAndFeelInitially: Boolean,
     onOpenThemes: () -> Unit,
     onJumpToSettings: () -> Unit,
@@ -462,6 +475,7 @@ private fun SathiTabContent(
         when (tab) {
             SathiDestination.VOICE -> HomeVoiceScreen(
                 viewModel = viewModel,
+                screenShareTriggerTick = screenShareTriggerTick,
                 onOpenAdminPanel = onOpenAdmin,
                 onOpenThemes = onOpenThemes,
                 onOpenLive = onOpenLive,

@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -13,6 +15,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -28,6 +31,7 @@ import androidx.core.content.ContextCompat
 import com.example.model.SathiLanguage
 import com.example.model.SathiMood
 import com.example.model.SathiVoiceProfile
+import com.example.overlay.SathiScreenShareService
 import com.example.overlay.SathiWakeWordService
 import java.util.Locale
 import java.util.UUID
@@ -49,17 +53,28 @@ data class VoiceEngineState(
     val micConflictDetected: Boolean = false
 )
 
+private data class PendingSpeakRequest(
+    val text: String,
+    val language: SathiLanguage,
+    val voiceProfile: SathiVoiceProfile,
+    val mood: SathiMood,
+    val autoResumeLiveAfter: Boolean,
+    val allowCustomVoice: Boolean = true
+)
+
 class VoiceController(
     context: Context,
     private val onFinalTranscript: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val _state = MutableStateFlow(VoiceEngineState())
     val state: StateFlow<VoiceEngineState> = _state.asStateFlow()
 
     private var tts: TextToSpeech? = null
+    private var ttsInitializing: Boolean = false
     private var speechRecognizer: SpeechRecognizer? = null
     private var activeLanguage: SathiLanguage = SathiLanguage.BN
     private var preferOfflineRecognition: Boolean = false
@@ -70,7 +85,18 @@ class VoiceController(
     private var consecutiveAudioBusyCount: Int = 0
     private var listeningGeneration: Long = 0L
     private var pendingRetryRunnable: Runnable? = null
+    private var readyWatchdogRunnable: Runnable? = null
+    private var partialRescueRunnable: Runnable? = null
+    private var maxListenWatchdogRunnable: Runnable? = null
+    private var ttsSafetyWatchdogRunnable: Runnable? = null
+    private var pendingSpeakRunnable: Runnable? = null
     private var lastPartialTranscript: String = ""
+    private var pendingSpeakRequest: PendingSpeakRequest? = null
+    private var activeUtteranceRequest: PendingSpeakRequest? = null
+    private var activeUtteranceStartMs: Long = 0L
+    private var activeUtteranceId: String? = null
+    private var currentAudioFocusRequest: AudioFocusRequest? = null
+
     @Volatile
     private var startEndSoundsEnabled: Boolean = false
 
@@ -79,45 +105,156 @@ class VoiceController(
     @Volatile
     private var bargeInThread: Thread? = null
 
+    private val speechAudioAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
+
     init {
         initTts()
     }
 
     private fun initTts() {
-        tts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        _state.value = _state.value.copy(speaking = true)
-                        if (_state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.muted) {
-                            startBargeInMonitor()
+        if (ttsInitializing) return
+        ttsInitializing = true
+        runCatching {
+            tts = TextToSpeech(appContext) { status ->
+                ttsInitializing = false
+                if (status == TextToSpeech.SUCCESS) {
+                    runCatching { tts?.setAudioAttributes(speechAudioAttributes) }
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            activeUtteranceStartMs = System.currentTimeMillis()
+                            _state.value = _state.value.copy(speaking = true)
+                            if (_state.value.liveSessionActive &&
+                                _state.value.autoVoiceEnabled &&
+                                !_state.value.muted &&
+                                canSafelyRunBargeInMonitor()
+                            ) {
+                                startBargeInMonitor()
+                            }
                         }
-                    }
 
-                    override fun onDone(utteranceId: String?) {
-                        stopBargeInMonitor()
-                        _state.value = _state.value.copy(speaking = false)
-                        consecutiveLiveSilenceCount = 0
-                        busyRetryCount = 0
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId != null && activeUtteranceId != null && utteranceId != activeUtteranceId) {
+                                return
+                            }
+                            clearTtsSafetyWatchdog()
+                            stopBargeInMonitor()
+                            abandonTtsAudioFocus()
+                            activeUtteranceRequest = null
+                            activeUtteranceId = null
+                            _state.value = _state.value.copy(speaking = false)
+                            consecutiveLiveSilenceCount = 0
+                            busyRetryCount = 0
+                            scheduleAutoResumeAfterSpeech()
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            handleTtsUtteranceError(utteranceId)
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            handleTtsUtteranceError(utteranceId)
+                        }
+                    })
+                    _state.value = _state.value.copy(ttsReady = true)
+                    val queued = pendingSpeakRequest
+                    if (queued != null) {
+                        pendingSpeakRequest = null
+                        speakInternal(queued)
+                    }
+                } else {
+                    Log.w(TAG, "TextToSpeech initialization returned status=$status")
+                    val queued = pendingSpeakRequest
+                    pendingSpeakRequest = null
+                    tts = null
+                    _state.value = _state.value.copy(ttsReady = false, speaking = false)
+                    if (queued?.autoResumeLiveAfter == true) {
+                        liveAutoListenAfterTts = true
                         scheduleAutoResumeAfterSpeech()
                     }
+                }
+            }
+        }.onFailure {
+            ttsInitializing = false
+            val queued = pendingSpeakRequest
+            pendingSpeakRequest = null
+            tts = null
+            _state.value = _state.value.copy(ttsReady = false, speaking = false)
+            if (queued?.autoResumeLiveAfter == true) {
+                liveAutoListenAfterTts = true
+                scheduleAutoResumeAfterSpeech()
+            }
+        }
+    }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        stopBargeInMonitor()
-                        _state.value = _state.value.copy(speaking = false)
-                        scheduleAutoResumeAfterSpeech()
-                    }
+    private fun handleTtsUtteranceError(utteranceId: String?) {
+        if (utteranceId != null && activeUtteranceId != null && utteranceId != activeUtteranceId) {
+            return
+        }
+        clearTtsSafetyWatchdog()
+        stopBargeInMonitor()
+        val failedReq = activeUtteranceRequest
+        val quickFail = (System.currentTimeMillis() - activeUtteranceStartMs) < 900L
+        if (failedReq != null && failedReq.allowCustomVoice && quickFail) {
+            // Selected voice object failed on device TTS engine — retry immediately with system default voice
+            activeUtteranceRequest = null
+            activeUtteranceId = null
+            mainHandler.post {
+                speakInternal(failedReq.copy(allowCustomVoice = false))
+            }
+            return
+        }
+        abandonTtsAudioFocus()
+        activeUtteranceRequest = null
+        activeUtteranceId = null
+        _state.value = _state.value.copy(speaking = false)
+        scheduleAutoResumeAfterSpeech()
+    }
 
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        stopBargeInMonitor()
-                        _state.value = _state.value.copy(speaking = false)
-                        scheduleAutoResumeAfterSpeech()
-                    }
-                })
-                _state.value = _state.value.copy(ttsReady = true)
+    private fun canSafelyRunBargeInMonitor(): Boolean {
+        // Avoid opening concurrent AudioRecord during screen sharing/recording, background music/video playback,
+        // or on devices lacking hardware AcousticEchoCanceler (where speaker audio cuts off Sathi's own TTS).
+        if (SathiScreenShareService.isSharing.value) return false
+        if (_state.value.micConflictDetected) return false
+        if (audioManager?.isMusicActive == true) return false
+        return runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
+    }
+
+    private fun requestTtsAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = currentAudioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(speechAudioAttributes)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener {}
+                    .build()
+                    .also { currentAudioFocusRequest = it }
+                am.requestAudioFocus(req)
             } else {
-                Log.w(TAG, "TextToSpeech initialization returned status=$status")
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        }
+    }
+
+    private fun abandonTtsAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                currentAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
             }
         }
     }
@@ -125,6 +262,20 @@ class VoiceController(
     private fun clearPendingRetry() {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
+    }
+
+    private fun clearSpeechWatchdogs() {
+        readyWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        readyWatchdogRunnable = null
+        partialRescueRunnable?.let { mainHandler.removeCallbacks(it) }
+        partialRescueRunnable = null
+        maxListenWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        maxListenWatchdogRunnable = null
+    }
+
+    private fun clearTtsSafetyWatchdog() {
+        ttsSafetyWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        ttsSafetyWatchdogRunnable = null
     }
 
     private fun scheduleRetry(delayMs: Long, action: () -> Unit) {
@@ -137,10 +288,20 @@ class VoiceController(
         mainHandler.postDelayed(runnable, delayMs)
     }
 
+    private fun releaseRecognizerImmediately() {
+        clearSpeechWatchdogs()
+        val existing = speechRecognizer
+        speechRecognizer = null
+        if (existing != null) {
+            runCatching { existing.cancel() }
+            runCatching { existing.destroy() }
+        }
+    }
+
     private fun scheduleAutoResumeAfterSpeech() {
         if (_state.value.liveSessionActive && _state.value.autoVoiceEnabled && liveAutoListenAfterTts && !_state.value.muted) {
             liveAutoListenAfterTts = false
-            scheduleRetry(420L) {
+            scheduleRetry(450L) {
                 if (_state.value.liveSessionActive &&
                     _state.value.autoVoiceEnabled &&
                     !_state.value.muted &&
@@ -156,7 +317,7 @@ class VoiceController(
     fun resumeLiveListeningIfActive(language: SathiLanguage = activeLanguage, preferOffline: Boolean = preferOfflineRecognition) {
         activeLanguage = language
         preferOfflineRecognition = preferOffline
-        scheduleRetry(420L) {
+        scheduleRetry(450L) {
             if (_state.value.liveSessionActive &&
                 _state.value.autoVoiceEnabled &&
                 !_state.value.muted &&
@@ -237,6 +398,7 @@ class VoiceController(
         consecutiveAudioBusyCount = 0
         lastPartialTranscript = ""
         clearPendingRetry()
+        clearSpeechWatchdogs()
         stopBargeInMonitor()
         _state.value = _state.value.copy(liveSessionActive = false, muted = false, micConflictDetected = false)
         stopListening()
@@ -253,10 +415,12 @@ class VoiceController(
         if (muted) {
             liveAutoListenAfterTts = false
             clearPendingRetry()
+            clearSpeechWatchdogs()
             stopBargeInMonitor()
             stopListening()
             SathiWakeWordService.setPausedForActiveVoice(appContext, false)
-        } else if (_state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.speaking && !_state.value.listening) {
+        } else if (!_state.value.speaking && !_state.value.listening) {
+            _state.value = _state.value.copy(liveSessionActive = _state.value.autoVoiceEnabled)
             startListeningInternal(activeLanguage, preferOfflineRecognition || !isNetworkConnected())
         }
     }
@@ -281,6 +445,34 @@ class VoiceController(
         startListeningInternal(language, preferOffline || !isNetworkConnected())
     }
 
+    /**
+     * When the user taps the mic while already listening:
+     * - If a partial transcript has already been captured, commit it immediately.
+     * - If in Live mode and nothing was heard yet, refresh/restart the recognizer cleanly instead of turning off the mic.
+     */
+    fun commitPartialOrRestartListening(language: SathiLanguage, preferOffline: Boolean = false) {
+        val rescued = lastPartialTranscript.trim()
+        if (rescued.length >= 2) {
+            listeningGeneration++
+            lastPartialTranscript = ""
+            clearPendingRetry()
+            releaseRecognizerImmediately()
+            _state.value = _state.value.copy(
+                listening = false,
+                partialTranscript = rescued,
+                micConflictDetected = false
+            )
+            onFinalTranscript(rescued)
+            return
+        }
+        if (_state.value.liveSessionActive && _state.value.autoVoiceEnabled) {
+            _state.value = _state.value.copy(muted = false, speechErrorMessage = null)
+            startListeningInternal(language, preferOffline || !isNetworkConnected())
+        } else {
+            stopListening()
+        }
+    }
+
     private fun startListeningInternal(
         language: SathiLanguage,
         preferOffline: Boolean,
@@ -290,7 +482,11 @@ class VoiceController(
         val useOffline = forceOfflineOnce || preferOffline || !isNetworkConnected()
         mainHandler.post {
             clearPendingRetry()
+            clearSpeechWatchdogs()
+            pendingSpeakRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingSpeakRunnable = null
             val bargeInWasActive = bargeInThread?.isAlive == true
+            val hadExistingRecognizer = speechRecognizer != null
             liveAutoListenAfterTts = false
             lastPartialTranscript = ""
             stopBargeInMonitor()
@@ -298,9 +494,13 @@ class VoiceController(
             SathiWakeWordService.setPausedForActiveVoice(appContext, true)
             _state.value = _state.value.copy(speechErrorMessage = null, partialTranscript = "")
 
-            if (bargeInWasActive) {
-                // Give AudioRecord HAL ~120ms to finish releasing hardware before SpeechRecognizer opens MIC
-                scheduleRetry(120L) {
+            if (hadExistingRecognizer) {
+                releaseRecognizerImmediately()
+            }
+
+            if (bargeInWasActive || hadExistingRecognizer) {
+                // Give AudioRecord / SpeechRecognizer HAL ~150ms to finish releasing MIC cleanly
+                scheduleRetry(150L) {
                     if (!_state.value.muted && !_state.value.speaking) {
                         startListeningInternal(language, preferOffline, forceOfflineOnce)
                     }
@@ -324,12 +524,12 @@ class VoiceController(
             }
 
             try {
-                runCatching { speechRecognizer?.destroy() }
-                speechRecognizer = null
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             if (myGen != listeningGeneration) return
+                            readyWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+                            readyWatchdogRunnable = null
                             busyRetryCount = 0
                             consecutiveAudioBusyCount = 0
                             _state.value = _state.value.copy(
@@ -338,12 +538,14 @@ class VoiceController(
                                 micConflictDetected = false
                             )
                             playListeningCueSound(isStart = true)
+                            armMaxListenWatchdog(myGen)
                         }
 
                         override fun onBeginningOfSpeech() {
                             if (myGen != listeningGeneration) return
                             consecutiveLiveSilenceCount = 0
                             consecutiveAudioBusyCount = 0
+                            armMaxListenWatchdog(myGen)
                         }
 
                         override fun onRmsChanged(rmsdB: Float) {}
@@ -357,12 +559,14 @@ class VoiceController(
 
                         override fun onError(error: Int) {
                             if (myGen != listeningGeneration) return
+                            clearSpeechWatchdogs()
+                            releaseRecognizerImmediately()
                             val rescued = lastPartialTranscript.trim()
                             lastPartialTranscript = ""
                             val isTimeoutOrNoMatch = error == SpeechRecognizer.ERROR_NO_MATCH ||
                                 error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
-                            if (isTimeoutOrNoMatch && rescued.length >= 2) {
+                            if ((isTimeoutOrNoMatch || error == SpeechRecognizer.ERROR_CLIENT) && rescued.length >= 2) {
                                 consecutiveLiveSilenceCount = 0
                                 busyRetryCount = 0
                                 consecutiveAudioBusyCount = 0
@@ -412,8 +616,8 @@ class VoiceController(
                                 )
                                 val retryDelay = when {
                                     busyRetryCount <= 3 -> 550L
-                                    busyRetryCount <= 8 -> 1100L
-                                    else -> 1800L
+                                    busyRetryCount <= 8 -> 1000L
+                                    else -> 1500L
                                 }
                                 scheduleRetry(retryDelay) {
                                     if (_state.value.liveSessionActive && !_state.value.muted && !_state.value.speaking) {
@@ -437,16 +641,22 @@ class VoiceController(
                                 isRecoverableLiveError
                             ) {
                                 consecutiveLiveSilenceCount++
+                                // If offline attempt failed with language unavailable while online, try online on next cycle
+                                val retryOffline = if (error in 12..13 && isNetworkConnected()) {
+                                    false
+                                } else {
+                                    preferOfflineRecognition || !isNetworkConnected()
+                                }
                                 _state.value = _state.value.copy(
                                     listening = false,
                                     speechErrorMessage = null,
                                     micConflictDetected = micConflict
                                 )
                                 val delayMs = when {
-                                    error == SpeechRecognizer.ERROR_AUDIO -> if (micConflict) 1500L else 700L
-                                    error in 10..15 -> 1200L
+                                    error == SpeechRecognizer.ERROR_AUDIO -> if (micConflict) 1300L else 650L
+                                    error in 10..15 -> 900L
                                     consecutiveLiveSilenceCount < 10 -> 360L
-                                    else -> 750L
+                                    else -> 700L
                                 }
                                 scheduleRetry(delayMs) {
                                     if (_state.value.liveSessionActive &&
@@ -455,7 +665,7 @@ class VoiceController(
                                         !_state.value.speaking &&
                                         !_state.value.listening
                                     ) {
-                                        startListeningInternal(activeLanguage, preferOfflineRecognition || !isNetworkConnected())
+                                        startListeningInternal(activeLanguage, retryOffline)
                                     }
                                 }
                                 return
@@ -478,13 +688,16 @@ class VoiceController(
 
                         override fun onResults(results: Bundle?) {
                             if (myGen != listeningGeneration) return
+                            clearSpeechWatchdogs()
+                            releaseRecognizerImmediately()
                             consecutiveLiveSilenceCount = 0
                             busyRetryCount = 0
                             consecutiveAudioBusyCount = 0
                             retriedOfflineAfterNetError = false
-                            lastPartialTranscript = ""
                             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                                .ifBlank { lastPartialTranscript.trim() }
+                            lastPartialTranscript = ""
                             _state.value = _state.value.copy(
                                 listening = false,
                                 partialTranscript = spoken,
@@ -517,6 +730,8 @@ class VoiceController(
                                     partialTranscript = partial,
                                     micConflictDetected = false
                                 )
+                                // Rescue partial if continuous background video/noise delays Google Speech's silence commit
+                                armPartialRescueWatchdog(myGen)
                             }
                         }
 
@@ -531,20 +746,22 @@ class VoiceController(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 350L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 280L)
                     if (useOffline) {
                         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     }
                 }
                 speechRecognizer?.startListening(intent)
                 _state.value = _state.value.copy(listening = true)
+                armReadyWatchdog(myGen)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start listening", e)
+                releaseRecognizerImmediately()
                 if (_state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.muted) {
                     _state.value = _state.value.copy(listening = false, micConflictDetected = true)
-                    scheduleRetry(1200L) {
+                    scheduleRetry(1100L) {
                         if (_state.value.liveSessionActive && !_state.value.muted && !_state.value.speaking) {
                             startListeningInternal(activeLanguage, preferOfflineRecognition || !isNetworkConnected())
                         }
@@ -565,15 +782,89 @@ class VoiceController(
         }
     }
 
+    private fun armReadyWatchdog(gen: Long) {
+        readyWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (gen != listeningGeneration) return@Runnable
+            if (!_state.value.listening || _state.value.muted || _state.value.speaking) return@Runnable
+            // Recognizer never fired onReadyForSpeech within 2.8s (often Screen Recorder mic contention)
+            consecutiveAudioBusyCount++
+            releaseRecognizerImmediately()
+            val micConflict = consecutiveAudioBusyCount >= 2
+            _state.value = _state.value.copy(
+                listening = false,
+                micConflictDetected = micConflict
+            )
+            if (_state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.muted) {
+                scheduleRetry(if (micConflict) 1100L else 550L) {
+                    if (_state.value.liveSessionActive && !_state.value.muted && !_state.value.speaking) {
+                        startListeningInternal(activeLanguage, preferOfflineRecognition || !isNetworkConnected())
+                    }
+                }
+            }
+        }
+        readyWatchdogRunnable = r
+        mainHandler.postDelayed(r, 2800L)
+    }
+
+    private fun armPartialRescueWatchdog(gen: Long) {
+        partialRescueRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (gen != listeningGeneration) return@Runnable
+            val rescued = lastPartialTranscript.trim()
+            if (rescued.length >= 2) {
+                listeningGeneration++
+                lastPartialTranscript = ""
+                clearSpeechWatchdogs()
+                releaseRecognizerImmediately()
+                _state.value = _state.value.copy(
+                    listening = false,
+                    partialTranscript = rescued,
+                    micConflictDetected = false
+                )
+                onFinalTranscript(rescued)
+            }
+        }
+        partialRescueRunnable = r
+        mainHandler.postDelayed(r, 2400L)
+    }
+
+    private fun armMaxListenWatchdog(gen: Long) {
+        maxListenWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (gen != listeningGeneration) return@Runnable
+            val rescued = lastPartialTranscript.trim()
+            lastPartialTranscript = ""
+            clearSpeechWatchdogs()
+            releaseRecognizerImmediately()
+            _state.value = _state.value.copy(listening = false)
+            if (rescued.length >= 2) {
+                listeningGeneration++
+                _state.value = _state.value.copy(partialTranscript = rescued, micConflictDetected = false)
+                onFinalTranscript(rescued)
+            } else if (_state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.muted && !_state.value.speaking) {
+                // Recycle silent/stalled SpeechRecognizer cleanly so it never stays frozen
+                scheduleRetry(300L) {
+                    if (_state.value.liveSessionActive && !_state.value.muted && !_state.value.speaking) {
+                        startListeningInternal(activeLanguage, preferOfflineRecognition || !isNetworkConnected())
+                    }
+                }
+            }
+        }
+        maxListenWatchdogRunnable = r
+        mainHandler.postDelayed(r, 11000L)
+    }
+
     /**
      * Monitors microphone input via AcousticEchoCanceler while Sathi is speaking.
-     * As soon as sustained user speech is detected above the calibrated echo/noise baseline,
-     * TTS pauses immediately and SpeechRecognizer starts listening automatically.
+     * Only active when hardware AEC is present and no background media/screen-share is holding audio,
+     * preventing Sathi's own TTS speaker output from prematurely killing playback.
      */
     private fun startBargeInMonitor() {
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return
         }
+        if (!canSafelyRunBargeInMonitor()) return
         if (!bargeInMonitorRunning.compareAndSet(false, true)) return
 
         val thread = Thread {
@@ -614,7 +905,7 @@ class VoiceController(
                 recorder.startRecording()
                 val pcm = ShortArray(frameSize)
                 val startMs = System.currentTimeMillis()
-                var baselineRms = 1200.0
+                var baselineRms = 1400.0
                 val calibrationSamples = mutableListOf<Double>()
                 val recentWindows = ArrayDeque<Double>()
 
@@ -638,11 +929,11 @@ class VoiceController(
                     val rms = sqrt(sumSq / read)
                     val elapsed = System.currentTimeMillis() - startMs
 
-                    // Initial 550ms TTS ramp-up calibration window
-                    if (elapsed < 550L) {
+                    // Allow 1100ms TTS ramp-up calibration window so Bengali TTS startup audio doesn't trigger self-barge-in
+                    if (elapsed < 1100L) {
                         calibrationSamples.add(rms)
                         if (calibrationSamples.isNotEmpty()) {
-                            baselineRms = (calibrationSamples.average() * 1.15).coerceIn(700.0, 5200.0)
+                            baselineRms = (calibrationSamples.average() * 1.25).coerceIn(900.0, 5600.0)
                         }
                         continue
                     }
@@ -661,8 +952,7 @@ class VoiceController(
                         }
                         break
                     } else if (rms < baselineRms * 1.35) {
-                        // Slowly track gentle changes in background echo level
-                        baselineRms = (baselineRms * 0.90 + rms * 0.10).coerceIn(700.0, 5200.0)
+                        baselineRms = (baselineRms * 0.90 + rms * 0.10).coerceIn(900.0, 5600.0)
                     }
                 }
             } catch (_: Throwable) {
@@ -690,12 +980,10 @@ class VoiceController(
     fun stopListening() {
         listeningGeneration++
         clearPendingRetry()
+        clearSpeechWatchdogs()
         mainHandler.post {
             val wasListening = _state.value.listening
-            try {
-                speechRecognizer?.stopListening()
-            } catch (_: Exception) {
-            }
+            releaseRecognizerImmediately()
             _state.value = _state.value.copy(listening = false)
             if (wasListening) {
                 playListeningCueSound(isStart = false)
@@ -727,84 +1015,187 @@ class VoiceController(
         autoResumeLiveAfter: Boolean = _state.value.liveSessionActive && _state.value.autoVoiceEnabled
     ) {
         val cleanText = text.trim()
-        if (cleanText.isEmpty()) return
+        val sanitized = sanitizeForSpeech(cleanText)
+        if (sanitized.isEmpty()) {
+            if (autoResumeLiveAfter && _state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.muted) {
+                liveAutoListenAfterTts = true
+                scheduleAutoResumeAfterSpeech()
+            }
+            return
+        }
+        val req = PendingSpeakRequest(
+            text = sanitized,
+            language = language,
+            voiceProfile = voiceProfile,
+            mood = mood,
+            autoResumeLiveAfter = autoResumeLiveAfter,
+            allowCustomVoice = true
+        )
         val engine = tts
         if (engine == null || !_state.value.ttsReady) {
-            if (autoResumeLiveAfter && _state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.muted) {
-                mainHandler.postDelayed({
-                    if (_state.value.liveSessionActive && !_state.value.muted && !_state.value.listening && !_state.value.speaking) {
-                        startListeningInternal(language, preferOfflineRecognition || !isNetworkConnected())
-                    }
-                }, 350L)
+            pendingSpeakRequest = req
+            if (engine == null) {
+                initTts()
             }
+            mainHandler.postDelayed({
+                if (pendingSpeakRequest === req && !_state.value.ttsReady) {
+                    pendingSpeakRequest = null
+                    if (req.autoResumeLiveAfter && _state.value.liveSessionActive && _state.value.autoVoiceEnabled && !_state.value.muted) {
+                        liveAutoListenAfterTts = true
+                        scheduleAutoResumeAfterSpeech()
+                    }
+                }
+            }, 2200L)
             return
         }
 
         mainHandler.post {
-            try {
-                liveAutoListenAfterTts = autoResumeLiveAfter && _state.value.liveSessionActive && _state.value.autoVoiceEnabled
+            pendingSpeakRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingSpeakRunnable = null
+            val needsMicReleaseDelay = speechRecognizer != null || _state.value.listening
+            if (needsMicReleaseDelay) {
+                listeningGeneration++
+                releaseRecognizerImmediately()
+                _state.value = _state.value.copy(listening = false)
+                val r = Runnable {
+                    pendingSpeakRunnable = null
+                    speakInternal(req)
+                }
+                pendingSpeakRunnable = r
+                mainHandler.postDelayed(r, 140L)
+            } else {
+                speakInternal(req)
+            }
+        }
+    }
 
-                val hasBanglaChars = cleanText.any { it in '\u0980'..'\u09FF' }
-                val targetLocale = if (language == SathiLanguage.BN || hasBanglaChars) {
-                    Locale("bn", "BD")
+    private fun speakInternal(req: PendingSpeakRequest) {
+        val engine = tts
+        if (engine == null || !_state.value.ttsReady) {
+            pendingSpeakRequest = req
+            if (engine == null) initTts()
+            return
+        }
+        try {
+            clearTtsSafetyWatchdog()
+            liveAutoListenAfterTts = req.autoResumeLiveAfter && _state.value.liveSessionActive && _state.value.autoVoiceEnabled
+
+            val hasBanglaChars = req.text.any { it in '\u0980'..'\u09FF' }
+            var effectiveLocale = if (req.language == SathiLanguage.BN || hasBanglaChars) {
+                Locale("bn", "BD")
+            } else {
+                Locale.US
+            }
+
+            var langResult = engine.setLanguage(effectiveLocale)
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                val fallbackIn = Locale("bn", "IN")
+                val inRes = engine.setLanguage(fallbackIn)
+                if (inRes != TextToSpeech.LANG_MISSING_DATA && inRes != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    effectiveLocale = fallbackIn
+                    langResult = inRes
                 } else {
-                    Locale.US
+                    val genericBn = Locale("bn")
+                    val bnRes = engine.setLanguage(genericBn)
+                    if (bnRes != TextToSpeech.LANG_MISSING_DATA && bnRes != TextToSpeech.LANG_NOT_SUPPORTED) {
+                        effectiveLocale = genericBn
+                    } else if (!hasBanglaChars) {
+                        effectiveLocale = Locale.US
+                        engine.setLanguage(Locale.US)
+                    } else {
+                        effectiveLocale = Locale.getDefault()
+                        engine.setLanguage(effectiveLocale)
+                    }
                 }
+            }
 
-                val langResult = engine.setLanguage(targetLocale)
-                if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-                    langResult == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    engine.setLanguage(Locale("bn", "IN"))
-                }
+            val offlineOnly = preferOfflineRecognition || !isNetworkConnected()
+            val matchedDistinctVoice = if (req.allowCustomVoice) {
+                selectSyntheticVoice(engine, effectiveLocale, req.voiceProfile, offlineOnly)
+            } else {
+                false
+            }
 
-                val offlineOnly = preferOfflineRecognition || !isNetworkConnected()
-                val matchedDistinctVoice = selectSyntheticVoice(engine, targetLocale, voiceProfile, offlineOnly)
+            val basePitch = if (req.voiceProfile == SathiVoiceProfile.FEMALE) {
+                if (matchedDistinctVoice) 1.24f else 1.32f
+            } else {
+                if (matchedDistinctVoice) 0.82f else 0.78f
+            }
+            val moodPitchDelta = when (req.mood) {
+                SathiMood.HAPPY, SathiMood.PLAYFUL -> 0.04f
+                SathiMood.COMFORTING -> -0.03f
+                SathiMood.SERIOUS -> -0.01f
+                SathiMood.WARM -> 0.01f
+            }
+            val moodRate = when (req.mood) {
+                SathiMood.HAPPY, SathiMood.PLAYFUL -> 1.01f
+                SathiMood.COMFORTING -> 0.92f
+                SathiMood.SERIOUS -> 0.96f
+                SathiMood.WARM -> 0.98f
+            }
 
-                val basePitch = if (voiceProfile == SathiVoiceProfile.FEMALE) {
-                    if (matchedDistinctVoice) 1.24f else 1.34f
-                } else {
-                    if (matchedDistinctVoice) 0.82f else 0.76f
-                }
-                val moodPitchDelta = when (mood) {
-                    SathiMood.HAPPY, SathiMood.PLAYFUL -> 0.04f
-                    SathiMood.COMFORTING -> -0.03f
-                    SathiMood.SERIOUS -> -0.01f
-                    SathiMood.WARM -> 0.01f
-                }
-                val moodRate = when (mood) {
-                    SathiMood.HAPPY, SathiMood.PLAYFUL -> 1.01f
-                    SathiMood.COMFORTING -> 0.92f
-                    SathiMood.SERIOUS -> 0.96f
-                    SathiMood.WARM -> 0.98f
-                }
+            engine.setPitch((basePitch + moodPitchDelta).coerceIn(0.68f, 1.48f))
+            engine.setSpeechRate(moodRate)
 
-                engine.setPitch((basePitch + moodPitchDelta).coerceIn(0.68f, 1.48f))
-                engine.setSpeechRate(moodRate)
+            requestTtsAudioFocus()
+            val utteranceId = UUID.randomUUID().toString()
+            activeUtteranceId = utteranceId
+            activeUtteranceRequest = req
+            activeUtteranceStartMs = System.currentTimeMillis()
+            _state.value = _state.value.copy(speaking = true)
 
-                val utteranceId = UUID.randomUUID().toString()
-                _state.value = _state.value.copy(speaking = true)
-                val res = engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                if (res != TextToSpeech.SUCCESS) {
-                    _state.value = _state.value.copy(speaking = false)
-                    scheduleAutoResumeAfterSpeech()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "TTS speak failed", e)
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            }
+            val res = engine.speak(req.text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+            if (res != TextToSpeech.SUCCESS) {
+                abandonTtsAudioFocus()
+                activeUtteranceId = null
+                activeUtteranceRequest = null
                 _state.value = _state.value.copy(speaking = false)
                 scheduleAutoResumeAfterSpeech()
+            } else {
+                val timeoutMs = (req.text.length * 125L).coerceIn(6500L, 45000L)
+                val watchdog = Runnable {
+                    if (activeUtteranceId == utteranceId && _state.value.speaking) {
+                        stopBargeInMonitor()
+                        abandonTtsAudioFocus()
+                        activeUtteranceId = null
+                        activeUtteranceRequest = null
+                        _state.value = _state.value.copy(speaking = false)
+                        scheduleAutoResumeAfterSpeech()
+                    }
+                }
+                ttsSafetyWatchdogRunnable = watchdog
+                mainHandler.postDelayed(watchdog, timeoutMs)
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "TTS speak failed", e)
+            clearTtsSafetyWatchdog()
+            abandonTtsAudioFocus()
+            activeUtteranceId = null
+            activeUtteranceRequest = null
+            _state.value = _state.value.copy(speaking = false)
+            scheduleAutoResumeAfterSpeech()
         }
     }
 
     fun stopSpeaking() {
         liveAutoListenAfterTts = false
+        pendingSpeakRequest = null
+        pendingSpeakRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSpeakRunnable = null
         stopBargeInMonitor()
         mainHandler.post { stopSpeakingInternal() }
     }
 
     private fun stopSpeakingInternal() {
+        clearTtsSafetyWatchdog()
         stopBargeInMonitor()
+        abandonTtsAudioFocus()
+        activeUtteranceId = null
+        activeUtteranceRequest = null
         try {
             tts?.stop()
         } catch (_: Exception) {
@@ -845,11 +1236,17 @@ class VoiceController(
 
     fun release() {
         liveAutoListenAfterTts = false
+        pendingSpeakRequest = null
+        clearPendingRetry()
+        clearSpeechWatchdogs()
+        clearTtsSafetyWatchdog()
+        pendingSpeakRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSpeakRunnable = null
         stopBargeInMonitor()
         mainHandler.post {
             try {
-                speechRecognizer?.destroy()
-                speechRecognizer = null
+                releaseRecognizerImmediately()
+                abandonTtsAudioFocus()
                 tts?.stop()
                 tts?.shutdown()
                 tts = null
@@ -878,13 +1275,23 @@ class VoiceController(
     ): Boolean {
         return try {
             val voices = engine.voices ?: return false
-            val allLocaleVoices = voices
-                .filter { v -> v.locale.language.equals(locale.language, ignoreCase = true) }
+            val installedLocaleVoices = voices
+                .filter { v ->
+                    v.locale.language.equals(locale.language, ignoreCase = true) &&
+                        v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+                }
                 .sortedBy { it.name }
-            if (allLocaleVoices.isEmpty()) return false
+            if (installedLocaleVoices.isEmpty()) return false
 
-            val offlineVoices = allLocaleVoices.filter { !it.isNetworkConnectionRequired }
-            val matchingLocale = if (preferOffline && offlineVoices.isNotEmpty()) offlineVoices else allLocaleVoices
+            val offlineVoices = installedLocaleVoices.filter { !it.isNetworkConnectionRequired }
+            val matchingLocale = if (offlineVoices.isNotEmpty()) {
+                offlineVoices
+            } else if (!preferOffline) {
+                installedLocaleVoices
+            } else {
+                emptyList()
+            }
+            if (matchingLocale.isEmpty()) return false
 
             val femaleTokens = listOf(
                 "female", "woman", "ban", "bnf", "bnd", "bin", "sfg", "kalpana", "tanisha",
@@ -943,6 +1350,16 @@ class VoiceController(
                 if (language == SathiLanguage.BN) "মাইক্রোফোনে সাময়িক সমস্যা হয়েছে, আবার চেষ্টা করুন।"
                 else "Microphone had a brief issue. Please tap again."
         }
+    }
+
+    private fun sanitizeForSpeech(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("[*_`~#]+"), " ")
+            .replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val maxLen = runCatching { TextToSpeech.getMaxSpeechInputLength() }.getOrDefault(3800).coerceIn(500, 3800)
+        return if (cleaned.length > maxLen) cleaned.take(maxLen) else cleaned
     }
 
     companion object {

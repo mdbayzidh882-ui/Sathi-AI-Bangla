@@ -246,11 +246,6 @@ class SathiFloatingService : Service() {
                 dockedInsideApp = false
                 if (!isPausedForGame) {
                     bubbleView?.visibility = View.VISIBLE
-                    if (panelView == null) {
-                        showMiniPanel()
-                    } else {
-                        panelView?.visibility = View.VISIBLE
-                    }
                 }
             }
             ACTION_DOCK_ON_APP_OPEN -> {
@@ -424,234 +419,183 @@ class SathiFloatingService : Service() {
             panelView?.visibility = View.VISIBLE
             return
         }
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#F004142B"), Color.parseColor("#F00A2246"))
+                intArrayOf(Color.parseColor("#EB06142A"), Color.parseColor("#EB0B2142"))
             ).apply {
-                cornerRadius = dp(26).toFloat()
-                setStroke(dp(1), Color.parseColor("#7738BDF8"))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#8838BDF8"))
             }
-            elevation = dp(18).toFloat()
+            elevation = dp(16).toFloat()
         }
 
-        val maxPanelWidth = minOf(dp(336), (resources.displayMetrics.widthPixels * 0.92f).toInt())
+        val compactWidth = minOf(dp(226), (resources.displayMetrics.widthPixels * 0.68f).toInt())
+        val anchorY = (bubbleParams?.y ?: dp(180))
+            .coerceIn(dp(64), (resources.displayMetrics.heightPixels * 0.56f).toInt())
         val pParams = WindowManager.LayoutParams(
-            maxPanelWidth,
+            compactWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayLayoutType(),
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            x = 0
-            y = dp(48)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(14)
+            y = anchorY + dp(82)
         }
 
-        val headerRow = LinearLayout(this).apply {
+        card.setOnTouchListener { _, ev ->
+            if (ev.action == MotionEvent.ACTION_OUTSIDE) {
+                hideMiniPanel()
+                true
+            } else {
+                false
+            }
+        }
+
+        // 1. Mouth / Voice Section (মাউথ সেকশন)
+        val mouthSection = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(4))
-        }
-        val miniOrb = FloatingVoiceOrbView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply {
-                marginEnd = dp(8)
+            minimumHeight = dp(48)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC8B1E5C"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#99F472B6"))
             }
-            setOrbAppearance(cachedOrbStyle, cachedReduceMotion)
-            val vs = voiceController?.state?.value
-            setVoiceState(vs?.listening == true, vs?.speaking == true)
-        }
-        headerOrbView = miniOrb
-
-        val titleTv = TextView(this).apply {
-            text = "✦ Sathi AI • ভার্চুয়াল উইন্ডো"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 14.5f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val minBtn = Button(this).apply {
-            text = "▁"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener { hideMiniPanel() }
-        }
-        headerRow.addView(miniOrb)
-        headerRow.addView(titleTv)
-        headerRow.addView(minBtn)
-
-        var dragStartX = 0
-        var dragStartY = 0
-        var dragTouchX = 0f
-        var dragTouchY = 0f
-        headerRow.setOnTouchListener { _, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    dragStartX = pParams.x
-                    dragStartY = pParams.y
-                    dragTouchX = ev.rawX
-                    dragTouchY = ev.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    pParams.x = dragStartX + (ev.rawX - dragTouchX).toInt()
-                    pParams.y = (dragStartY - (ev.rawY - dragTouchY).toInt()).coerceAtLeast(dp(12))
-                    runCatching { wm.updateViewLayout(card, pParams) }
-                    true
-                }
-                else -> false
-            }
-        }
-        card.addView(headerRow)
-
-        val statusTv = TextView(this).apply {
-            val mm = SathiScreenReaderService.multimediaState.value
-            text = if (mm.isMonitoring) {
-                "👁️ ${mm.appLabel} মনিটর চালু — যেকোনো কিছু জিজ্ঞাসা করুন"
-            } else {
-                "ভাসমান ভার্চুয়াল উইন্ডো চালু • টেনে সরানো যাবে"
-            }
-            setTextColor(Color.parseColor("#A5C7F2"))
-            textSize = 12f
-            setPadding(0, dp(2), 0, dp(4))
-        }
-        statusTextView = statusTv
-        card.addView(statusTv)
-
-        val waveBar = FloatingVoiceWaveBarView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(26)
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(6)
+                bottomMargin = dp(8)
+            }
+        }
+        val waveBar = FloatingVoiceWaveBarView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(22)).apply {
+                marginEnd = dp(8)
             }
             val vs = voiceController?.state?.value
             setVoiceState(vs?.listening == true, vs?.speaking == true)
         }
         panelWaveView = waveBar
-        card.addView(waveBar)
 
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(164))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#99040D1C"))
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+        val mouthLabel = TextView(this).apply {
+            val vs = voiceController?.state?.value
+            text = when {
+                vs?.speaking == true -> "🔊 সাথী বলছে..."
+                vs?.listening == true -> "🔴 শুনছি বস..."
+                else -> "🎙️ মাউথ সেকশন"
             }
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        val historyLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        scroll.addView(historyLayout)
-        chatScrollView = scroll
-        chatHistoryContainer = historyLayout
-        card.addView(scroll)
-        appendFloatingChatLine(
-            isUser = false,
-            "অনেকক্ষণ পর তোমার মিষ্টি আওয়াজ শুনলাম বস! আমি সাথী ভার্চুয়াল উইন্ডোতে প্রস্তুত—বলো কী সাহায্য করব?"
-        )
-
-        val inputRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, dp(8))
-        }
-        val inputEt = EditText(this).apply {
-            hint = "বস, এখানে লিখুন..."
-            setHintTextColor(Color.parseColor("#7C91B6"))
             setTextColor(Color.WHITE)
-            textSize = 14f
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#B311192E"))
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.parseColor("#5538D9FF"))
-            }
+            textSize = 13f
+            maxLines = 1
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val sendBtn = Button(this).apply {
-            text = "পাঠান"
-            setTextColor(Color.parseColor("#061326"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#5FE1FF"))
-                cornerRadius = dp(14).toFloat()
-            }
-            setOnClickListener {
-                val query = inputEt.text?.toString()?.trim().orEmpty()
-                if (query.isNotEmpty()) {
-                    inputEt.setText("")
-                    handleFloatingQuery(query)
-                }
-            }
-        }
-        inputRow.addView(inputEt)
-        inputRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) })
-        inputRow.addView(sendBtn)
-        card.addView(inputRow)
+        statusTextView = mouthLabel
 
-        val actionsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val micBtn = Button(this).apply {
-            text = "🎙️ লাইভ"
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#D83B8A"))
-                cornerRadius = dp(14).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                statusTv.text = "লাইভ শুনছি বস... বলুন"
-                voiceController?.startLiveSession(cachedLanguage)
-            }
-        }
-        val lookScreenBtn = Button(this).apply {
-            text = "👁️ স্ক্রিন"
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1D4E89"))
-                cornerRadius = dp(14).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                inspectCurrentSharedScreen("")
-            }
-        }
-        val openAppBtn = Button(this).apply {
-            text = "অ্যাপ"
-            setTextColor(Color.parseColor("#DCEBFF"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1D2A4A"))
-                cornerRadius = dp(14).toFloat()
-            }
-            setOnClickListener {
+        mouthSection.addView(waveBar)
+        mouthSection.addView(mouthLabel)
+        mouthSection.setOnClickListener {
+            val hasMic = ContextCompat.checkSelfPermission(
+                this@SathiFloatingService,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasMic) {
                 hideMiniPanel()
                 startActivity(
                     Intent(this@SathiFloatingService, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
+                return@setOnClickListener
+            }
+            val vs = voiceController?.state?.value
+            when {
+                vs?.speaking == true -> {
+                    mouthLabel.text = "🔴 শুনছি বস..."
+                    voiceController?.interruptAndListen(cachedLanguage)
+                }
+                vs?.listening == true -> {
+                    voiceController?.commitPartialOrRestartListening(cachedLanguage)
+                }
+                else -> {
+                    mouthLabel.text = "🔴 শুনছি বস..."
+                    voiceController?.startLiveSession(cachedLanguage)
+                }
+            }
+        }
+        card.addView(mouthSection)
+
+        // 2. Screen Share Button (স্ক্রিন শেয়ার)
+        val screenShareBtn = Button(this).apply {
+            text = "👁️ স্ক্রিন শেয়ার"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            minimumHeight = dp(48)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1D4E89"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            setOnClickListener {
+                if (SathiScreenShareService.isSharing.value || SathiScreenReaderService.isConnected.value) {
+                    inspectCurrentSharedScreen("")
+                } else {
+                    hideMiniPanel()
+                    startActivity(
+                        Intent(this@SathiFloatingService, MainActivity::class.java).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                            )
+                            putExtra(EXTRA_START_SCREEN_SHARE, true)
+                        }
+                    )
+                }
+            }
+        }
+        card.addView(screenShareBtn)
+
+        // 3. Open App Button (অ্যাপে ঢোকা)
+        val openAppBtn = Button(this).apply {
+            text = "🚀 অ্যাপে ঢুকুন"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#DCEBFF"))
+            textSize = 13f
+            minimumHeight = dp(48)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#162647"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#557DD3FC"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                hideMiniPanel()
+                startActivity(
+                    Intent(this@SathiFloatingService, MainActivity::class.java).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    )
                 )
             }
         }
-        val closeBtn = Button(this).apply {
-            text = "✕"
-            setTextColor(Color.parseColor("#FFB4C4"))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#421E36"))
-                cornerRadius = dp(14).toFloat()
-            }
-            setOnClickListener { stopSelf() }
-        }
-
-        actionsRow.addView(micBtn)
-        actionsRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(5), 1) })
-        actionsRow.addView(lookScreenBtn)
-        actionsRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(5), 1) })
-        actionsRow.addView(openAppBtn)
-        actionsRow.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(5), 1) })
-        actionsRow.addView(closeBtn)
-        card.addView(actionsRow)
+        card.addView(openAppBtn)
 
         panelParams = pParams
         panelView = card
@@ -664,25 +608,7 @@ class SathiFloatingService : Service() {
     }
 
     private fun appendFloatingChatLine(isUser: Boolean, text: String) {
-        val container = chatHistoryContainer ?: return
-        val bubble = TextView(this).apply {
-            this.text = if (isUser) "বস: $text" else "Sathi: $text"
-            setTextColor(if (isUser) Color.parseColor("#061326") else Color.WHITE)
-            textSize = 13f
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = GradientDrawable().apply {
-                setColor(if (isUser) Color.parseColor("#67E8F9") else Color.parseColor("#CC1B2845"))
-                cornerRadius = dp(12).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(6)
-            }
-        }
-        container.addView(bubble)
-        chatScrollView?.post { chatScrollView?.fullScroll(View.FOCUS_DOWN) }
+        // Compact virtual window only shows Mouth Section, Screen Share, and Open App
     }
 
     private fun inspectCurrentSharedScreen(question: String) {
@@ -1031,6 +957,7 @@ class SathiFloatingService : Service() {
         const val ACTION_GAME_RESUME = "com.example.overlay.ACTION_GAME_RESUME"
         const val ACTION_SHOW_VIRTUAL_WINDOW = "com.example.overlay.ACTION_SHOW_VIRTUAL_WINDOW"
         const val ACTION_DOCK_ON_APP_OPEN = "com.example.overlay.ACTION_DOCK_ON_APP_OPEN"
+        const val EXTRA_START_SCREEN_SHARE = "com.example.overlay.EXTRA_START_SCREEN_SHARE"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
