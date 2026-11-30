@@ -107,10 +107,18 @@ class OfflineCompanionEngine(
             return turn(reply, SathiMood.HAPPY, PhoneActionType.GENERATE_IMAGE, imgPrompt)
         }
 
-        // 5b. Direct on-screen UI commands offline (Send, Next, Publish, Write Title)
+        // 5b. System Navigation (Home / Back), Morning Briefing & Multi-Task Creation
+        SathiAiService.detectSystemNavAction(lower, language)?.let { return it }
+        SathiAiService.detectMorningBriefing(lower, language)?.let { return it }
+        SathiAiService.detectMultiTaskCommand(text, lower, language)?.let { return it }
+
+        // 5c. Direct on-screen UI commands offline (Send, Next, Publish, Write Title)
         SathiAiService.detectScreenUiCommand(text, lower, language)?.let { screenTurn ->
             return screenTurn
         }
+
+        // 5d. WhatsApp voice/video call intent
+        SathiAiService.detectWhatsAppCall(text, lower, language)?.let { return it }
 
         // 6. Social Apps & Friend WhatsApp/Messenger Search / SMS / Comment / Reply offline
         SathiAiService.detectSocialActionOrOpen(text, lower, language)?.let { socialTurn ->
@@ -124,13 +132,17 @@ class OfflineCompanionEngine(
 
         val isQuestion = SathiAiService.isInformationalQuestion(text, lower)
 
+        val wantsSettingsSub = !isQuestion &&
+            (lower.contains("সেটিংস") || lower.contains("সেটিংসে") || lower.contains("settings")) &&
+            (lower.contains("যাও") || lower.contains("খোলো") || lower.contains("খুলো") ||
+                lower.contains("open") || lower.contains("go to"))
         // Open Settings or other phone apps offline
-        if (!isQuestion && (lower.startsWith("open ") || lower.startsWith("launch ") ||
+        if (!isQuestion && (wantsSettingsSub || lower.startsWith("open ") || lower.startsWith("launch ") ||
                 lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("চালু করো") ||
                 lower.contains("ঢোকো") || lower.contains("ঢোকাও") || lower.contains("ঢুকো"))
         ) {
             val offlineAppTarget = text
-                .replace(Regex("(open|launch)", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("(open|launch|go\\s+to)", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("(তুমি|আপনি|দয়া করে|দয়া করে|প্লিজ|একটু)"), "")
                 .replace("খোলো", "")
                 .replace("খুলো", "")
@@ -138,6 +150,8 @@ class OfflineCompanionEngine(
                 .replace("ঢোকো", "")
                 .replace("ঢোকাও", "")
                 .replace("ঢুকো", "")
+                .replace("সেটিংসে যাও", "সেটিংস")
+                .replace("যাও", "")
                 .replace("অ্যাপে", "")
                 .replace("অ্যাপ", "")
                 .replace(Regex("\\s+"), " ")

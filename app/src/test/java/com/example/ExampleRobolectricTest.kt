@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -43,20 +44,30 @@ class ExampleRobolectricTest {
     val composeTestRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun `app opens directly on home screen with Sathi AI title, top quick questions, drawer, new chat, mic, auto-voice toggle, emotion bar, media plus button, and no ad section`() {
+    fun `app opens directly on home screen with clean hero, weather and quick cards above fold, and shortcuts, mood bar, mic dock below`() {
         composeTestRule.waitForIdle()
         composeTestRule.onAllNodesWithText("Sathi AI")[0].assertIsDisplayed()
         composeTestRule.onNodeWithTag("top_admin_key_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("top_quick_questions_row").assertIsDisplayed()
         composeTestRule.onNodeWithTag("drawer_menu_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("new_chat_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("theme_toggle_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_clock_header").assertIsDisplayed()
         composeTestRule.onNodeWithTag("center_ai_logo").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("center_idle_mouth_wave").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_weather_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_feature_cards_row").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("home_voice_chat_dock"))
         composeTestRule.onNodeWithTag("orb_top_wave_animation").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("emotion_chip_sad").assertIsDisplayed()
         composeTestRule.onNodeWithTag("mic_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("auto_voice_toggle_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("attach_media_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("top_quick_questions_row"))
+        composeTestRule.onNodeWithTag("top_quick_questions_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("emotion_chip_sad").assertIsDisplayed()
         composeTestRule.onNodeWithTag("bottom_banner_ad").assertDoesNotExist()
     }
 
@@ -1055,5 +1066,231 @@ class ExampleRobolectricTest {
 
         // 4. VoiceEngineState defaults micConflictDetected to false
         assertFalse(com.example.data.VoiceEngineState().micConflictDetected)
+    }
+
+    @Test
+    fun `archer parity - system nav, settings sub-screens, peaceful YouTube autoplay, WhatsApp calls, multi-tasks, briefing, and battery awareness work`(): Unit = runBlocking {
+        val ai = SathiAiService()
+        val offline = OfflineCompanionEngine()
+
+        // 1. System Navigation (Go Home / Go Back)
+        val goHomeBn = ai.generateCompanionReply("হোম স্ক্রিনে যাও", SathiLanguage.BN, "বাইজিদ", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.GO_HOME, goHomeBn.actionType)
+
+        val goBackEn = ai.generateCompanionReply("go back", SathiLanguage.EN, "Bayzid", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.GO_BACK, goBackEn.actionType)
+        assertEquals(PhoneActionType.GO_HOME, offline.respondOffline("Go home", SathiLanguage.EN, "Bayzid").actionType)
+
+        // 2. Exact Android Settings Sub-Screen Routing
+        val displaySettings = ai.generateCompanionReply("ডিসপ্লে সেটিংসে যাও", SathiLanguage.BN, "বাইজিদ", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.OPEN_APP, displaySettings.actionType)
+        assertTrue(displaySettings.actionParam.contains("ডিসপ্লে"))
+
+        val wifiSettings = offline.respondOffline("Open Wi-Fi settings", SathiLanguage.EN, "Bayzid")
+        assertEquals(PhoneActionType.OPEN_APP, wifiSettings.actionType)
+        assertTrue(wifiSettings.actionParam.lowercase().contains("wi-fi"))
+
+        // 3. Mood-aware YouTube Auto-Play (must not get swallowed by emotion check)
+        val moodSong = ai.generateCompanionReply(
+            "আমার ভালো লাগতেছে না, ওয়েদারের সাথে মিলে একটা পিসফুল সং প্লে করো তো",
+            SathiLanguage.BN,
+            "বাইজিদ",
+            emptyList(),
+            emptyList()
+        ).getOrThrow()
+        assertEquals(PhoneActionType.YOUTUBE, moodSong.actionType)
+        assertEquals("autoplay", moodSong.secondaryParam)
+        assertTrue(moodSong.actionParam.contains("peaceful"))
+
+        val directSong = ai.generateCompanionReply(
+            "ইউটিউবে সানফ্লাওয়ার সংটা প্লে করো",
+            SathiLanguage.BN,
+            "বাইজিদ",
+            emptyList(),
+            emptyList()
+        ).getOrThrow()
+        assertEquals(PhoneActionType.YOUTUBE, directSong.actionType)
+        assertEquals("autoplay", directSong.secondaryParam)
+
+        // 4. WhatsApp Voice & Video Call Automation
+        val waVoiceCall = ai.generateCompanionReply(
+            "হোয়াটসঅ্যাপে গিয়ে সামিরকে কল দাও তো",
+            SathiLanguage.BN,
+            "বাইজিদ",
+            emptyList(),
+            emptyList()
+        ).getOrThrow()
+        assertEquals(PhoneActionType.WHATSAPP_CALL, waVoiceCall.actionType)
+        assertEquals("সামির", waVoiceCall.recipientParam)
+        assertEquals("voice", waVoiceCall.secondaryParam)
+
+        val waVideoCall = offline.respondOffline("WhatsApp video call Samir", SathiLanguage.EN, "Bayzid")
+        assertEquals(PhoneActionType.WHATSAPP_CALL, waVideoCall.actionType)
+        assertEquals("video", waVideoCall.secondaryParam)
+        assertEquals("Samir", waVideoCall.recipientParam)
+
+        // 5. Voice Multi-Task Extraction
+        val multiTasks = ai.generateCompanionReply(
+            "আজকে ডেস্কটপ ভার্সনের নিউ আপডেট দিতে হবে একটা টাস্ক সেট করো, আর কালকে আরেকটা নতুন ফিচার্স অ্যাড করতে হবে অ্যান্ড্রয়েড ভার্সনে ওইটাও সেট করো, দুইটা টাস্ক সেট করো",
+            SathiLanguage.BN,
+            "বাইজিদ",
+            emptyList(),
+            emptyList()
+        ).getOrThrow()
+        assertEquals(PhoneActionType.ADD_TASKS, multiTasks.actionType)
+        val parsedLines = multiTasks.actionParam.lines().filter { it.isNotBlank() }
+        assertTrue(parsedLines.size >= 2)
+
+        // 6. Dynamic Morning Briefing trigger (online + offline)
+        val briefingBn = ai.generateCompanionReply("আমার মর্নিং ব্রিফিং রেডি করো", SathiLanguage.BN, "বাইজিদ", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.MORNING_BRIEFING, briefingBn.actionType)
+        val briefingEn = offline.respondOffline("Prepare my morning briefing", SathiLanguage.EN, "Bayzid")
+        assertEquals(PhoneActionType.MORNING_BRIEFING, briefingEn.actionType)
+
+        // 7. Live Battery % Awareness (<= 30% reminder alongside warm greeting)
+        val lowBatteryGreet = ai.generateCompanionReply(
+            userMessage = "হ্যালো",
+            language = SathiLanguage.BN,
+            userName = "বাইজিদ",
+            memories = emptyList(),
+            recentHistory = emptyList(),
+            batteryPercent = 18
+        ).getOrThrow()
+        assertTrue(lowBatteryGreet.replyText.contains("অনেকক্ষণ পর"))
+        assertTrue(lowBatteryGreet.replyText.contains("বস"))
+        assertTrue(lowBatteryGreet.replyText.contains("১৮%"))
+
+        // 8. HomeVoiceScreen displays Morning Briefing & Today Tasks badge tags cleanly
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("home_hub_card"))
+        composeTestRule.onNodeWithTag("home_hub_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("home_quick_actions_row"))
+        composeTestRule.onNodeWithTag("quick_action_morning_briefing").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("today_tasks_pending_badge"))
+        composeTestRule.onNodeWithTag("today_tasks_pending_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("today_news_card"))
+        composeTestRule.onNodeWithTag("today_news_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `user profile with enable button, background update controls, and dedicated error box work cleanly`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.core.SathiPreferences(context)
+        val ai = SathiAiService()
+
+        // 1. Preferences persistence for User Profile + Background Update + Animated Background
+        prefs.setUserProfileEnabled(false)
+        prefs.saveUserProfileExtras(title = "বস", bio = "অ্যান্ড্রয়েড ডেভেলপার")
+        prefs.setBackgroundAssistantEnabled(false)
+        prefs.setAnimatedBackgroundEnabled(false)
+
+        val snap = prefs.settingsFlow.first()
+        assertFalse(snap.userProfileEnabled)
+        assertEquals("বস", snap.userTitle)
+        assertEquals("অ্যান্ড্রয়েড ডেভেলপার", snap.userBio)
+        assertFalse(snap.backgroundAssistantEnabled)
+        assertFalse(snap.animatedBackgroundEnabled)
+
+        // Restore crisp enabled defaults
+        prefs.setUserProfileEnabled(true)
+        prefs.setBackgroundAssistantEnabled(true)
+        prefs.setAnimatedBackgroundEnabled(true)
+        assertTrue(prefs.settingsFlow.first().userProfileEnabled)
+        assertTrue(prefs.settingsFlow.first().backgroundAssistantEnabled)
+
+        // 2. SathiAiService honors userProfileEnabled flag
+        val disabledGreet = ai.generateCompanionReply(
+            userMessage = "হ্যালো",
+            language = SathiLanguage.BN,
+            userName = "বাইজিদ",
+            memories = emptyList(),
+            recentHistory = emptyList(),
+            userProfileEnabled = false
+        ).getOrThrow()
+        assertTrue(disabledGreet.replyText.contains("বন্ধু"))
+
+        // 3. HomeVoiceScreen displays User Profile card + Enable button + Background controls + Error Box
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("user_profile_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("user_profile_sheet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("sheet_profile_enable_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("save_user_profile_button").assertIsDisplayed()
+
+        // Close sheet via Espresso pressBack or clicking outside — use BackDispatcher via Activity
+        composeTestRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("user_profile_hub_card"))
+        composeTestRule.onNodeWithTag("user_profile_hub_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("user_profile_enable_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("user_profile_enable_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("background_update_enable_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("background_sync_now_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("sathi_error_box"))
+        composeTestRule.onNodeWithTag("sathi_error_box").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("error_box_scan_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("error_box_clear_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun `dark neon-glass home layout displays live clock header, 3D orbital logo, weather card, and 3 quick cards`(): Unit = runBlocking {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("home_clock_header").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("center_ai_logo").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("center_idle_mouth_wave").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("live_weather_card"))
+        composeTestRule.onNodeWithTag("live_weather_card").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("home_conversation_list")
+            .performScrollToNode(hasTestTag("quick_feature_cards_row"))
+        composeTestRule.onNodeWithTag("screen_quick_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("memories_quick_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("language_quick_card").assertIsDisplayed()
+
+        // Toggle language via Language quick card and toggle back
+        composeTestRule.onNodeWithTag("language_quick_card").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText("Language").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Language").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("language_quick_card").performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5000) {
+            composeTestRule.onAllNodesWithText("ভাষা").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("ভাষা").assertIsDisplayed()
+    }
+
+    @Test
+    fun `gemini model ranking excludes deprecated 2_0 models and prioritizes newest flash models`() {
+        val defaults = SathiAiService.DEFAULT_GEMINI_MODELS
+        assertTrue(defaults.isNotEmpty())
+        assertTrue(defaults.none { it.contains("gemini-2.0") || it.contains("gemini-1.") })
+
+        val ranked = SathiAiService.rankGeminiModelIds(
+            listOf(
+                "models/gemini-2.0-flash",
+                "models/gemini-2.5-flash-lite",
+                "models/gemini-2.5-flash",
+                "models/gemini-3.1-flash-lite-preview",
+                "models/gemini-3-flash-preview"
+            )
+        )
+        assertTrue(ranked.none { it.contains("gemini-2.0") })
+        assertTrue(ranked.first().startsWith("gemini-3"))
+        assertTrue(ranked.contains("gemini-2.5-flash"))
     }
 }

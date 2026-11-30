@@ -196,6 +196,14 @@ private fun SathiMainShell(
             .fillMaxSize()
             .background(sathiHorizonBackgroundBrush(darkTheme = isDarkTheme, colorTheme = colorTheme))
     ) {
+        if (localSettings.animatedBackgroundEnabled) {
+            SathiAnimatedCosmicBackground(
+                isDarkTheme = isDarkTheme,
+                colorTheme = colorTheme,
+                reduceMotion = effectiveReduceMotion,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         val isWide = maxWidth >= 600.dp
 
         if (isWide) {
@@ -251,20 +259,32 @@ private fun SathiMainShell(
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        val isDark = isDarkTheme || colorTheme.isDarkPalette
+                        val pillContainerColor = if (isDark) {
+                            Color(0xE6050D1E)
+                        } else {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                        }
                         Surface(
-                            shape = RoundedCornerShape(32.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(36.dp),
+                            color = pillContainerColor,
                             border = BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                                width = 1.2.dp,
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.62f),
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f),
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
+                                    )
+                                )
                             ),
-                            shadowElevation = 10.dp,
+                            shadowElevation = 14.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceAround
                             ) {
@@ -276,35 +296,45 @@ private fun SathiMainShell(
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(24.dp))
+                                                .clip(RoundedCornerShape(28.dp))
                                                 .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
                                                 .clickable {
                                                     openLookAndFeelInSettings = false
                                                     selectedTab = dest
                                                 }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(44.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        Brush.linearGradient(
-                                                            colors = if (isSelected) {
-                                                                listOf(Color(0xFF00E5FF), Color(0xFF7C3AED))
-                                                            } else {
-                                                                listOf(Color(0xFF6366F1), Color(0xFFA855F7))
-                                                            }
-                                                        )
-                                                    ),
-                                                contentAlignment = Alignment.Center
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Transparent,
+                                                border = BorderStroke(
+                                                    width = 1.8.dp,
+                                                    color = if (isSelected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.72f)
+                                                ),
+                                                shadowElevation = 8.dp,
+                                                modifier = Modifier.size(46.dp)
                                             ) {
-                                                Icon(
-                                                    imageVector = dest.icon,
-                                                    contentDescription = labelText,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(22.dp)
-                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            Brush.radialGradient(
+                                                                colors = if (isSelected) {
+                                                                    listOf(Color(0xFFFFFFFF), Color(0xFF38BDF8), Color(0xFF4F46E5))
+                                                                } else {
+                                                                    listOf(Color(0xFFE0F2FE), Color(0xFF60A5FA), Color(0xFF312E81))
+                                                                }
+                                                            )
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = dest.icon,
+                                                        contentDescription = labelText,
+                                                        tint = Color(0xFF03152A),
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
                                             }
                                             Text(
                                                 text = labelText,
@@ -316,34 +346,55 @@ private fun SathiMainShell(
                                             )
                                         }
                                     } else {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center,
+                                        Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .defaultMinSize(minHeight = 48.dp)
-                                                .clickable {
-                                                    openLookAndFeelInSettings = false
-                                                    selectedTab = dest
-                                                }
-                                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                                                .padding(horizontal = 2.dp),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = dest.icon,
-                                                contentDescription = dest.labelEn,
-                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(21.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = labelText,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            Surface(
+                                                shape = if (isSelected) CircleShape else RoundedCornerShape(20.dp),
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                border = if (isSelected) {
+                                                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.90f))
+                                                } else {
+                                                    null
+                                                },
+                                                modifier = Modifier
+                                                    .defaultMinSize(minWidth = 54.dp, minHeight = 48.dp)
+                                                    .clip(if (isSelected) CircleShape else RoundedCornerShape(20.dp))
+                                                    .clickable {
+                                                        openLookAndFeelInSettings = false
+                                                        selectedTab = dest
+                                                    }
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center,
+                                                    modifier = Modifier.padding(vertical = 5.dp, horizontal = 8.dp)
+                                                ) {
+                                                    val activeTint = if (isDark) Color.White else MaterialTheme.colorScheme.primary
+                                                    Icon(
+                                                        imageVector = dest.icon,
+                                                        contentDescription = dest.labelEn,
+                                                        tint = if (isSelected) activeTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.height(1.dp))
+                                                    Text(
+                                                        text = labelText,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isSelected) activeTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

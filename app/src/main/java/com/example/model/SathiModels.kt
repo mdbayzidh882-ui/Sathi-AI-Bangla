@@ -95,7 +95,12 @@ enum class PhoneActionType {
     SOCIAL_MESSAGE_CONFIRM,
     GENERATE_IMAGE,
     SCREEN_UI_ACTION,
-    EMERGENCY_SOS
+    EMERGENCY_SOS,
+    GO_HOME,
+    GO_BACK,
+    ADD_TASKS,
+    MORNING_BRIEFING,
+    WHATSAPP_CALL
 }
 
 data class SathiTaskItem(
@@ -234,4 +239,26 @@ data class ActivityLog(
     val target: String = "",
     val details: String = "",
     val createdAt: Long = System.currentTimeMillis()
+)
+
+data class SathiErrorEntry(
+    val id: String,
+    val title: String,
+    val message: String,
+    val source: String,
+    val actionHint: String = "",
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+data class LiveWeatherInfo(
+    val cityDisplay: String,
+    val tempCelsius: Double,
+    val feelsLikeCelsius: Double,
+    val tempMaxCelsius: Double?,
+    val tempMinCelsius: Double?,
+    val humidityPercent: Int,
+    val conditionEn: String,
+    val conditionBn: String,
+    val weatherCode: Int,
+    val updatedAtMs: Long = System.currentTimeMillis()
 )

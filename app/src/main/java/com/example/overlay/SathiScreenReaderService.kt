@@ -87,6 +87,18 @@ class SathiScreenReaderService : AccessibilityService() {
             if (pkg == packageName) return
             if (flow.targetPackages.isNotEmpty() && pkg !in flow.targetPackages) return
 
+            // Step 0: YouTube auto-play first non-ad search result
+            if (flow.autoPlayYouTube && pkg == "com.google.android.youtube") {
+                if (now - flow.searchSubmittedAtMs < 950L) return
+                val videoCard = findFirstYouTubeVideoCard(root)
+                if (videoCard != null && performClickSafely(videoCard)) {
+                    pendingSocialFlow = null
+                } else {
+                    pendingSocialFlow = flow.copy(lastActionTimeMs = now)
+                }
+                return
+            }
+
             // Step 1: Locate or search for the friend first when recipientName is given
             if (flow.recipientName.isNotBlank() && !flow.recipientOpenedOrSearched) {
                 val composeField = findComposeField(root)
@@ -103,7 +115,7 @@ class SathiScreenReaderService : AccessibilityService() {
                     val friendRow = findClickableMatchingFriendRow(root, flow)
                     if (friendRow != null) {
                         if (performClickSafely(friendRow)) {
-                            if (flow.messageText.isBlank()) {
+                            if (flow.messageText.isBlank() && flow.callMode.isBlank()) {
                                 pendingSocialFlow = null
                             } else {
                                 pendingSocialFlow = flow.copy(
@@ -160,7 +172,7 @@ class SathiScreenReaderService : AccessibilityService() {
                             }
                             return
                         }
-                        if (flow.messageText.isBlank()) {
+                        if (flow.messageText.isBlank() && flow.callMode.isBlank()) {
                             pendingSocialFlow = flow.copy(lastActionTimeMs = now)
                         }
                         return
@@ -175,8 +187,24 @@ class SathiScreenReaderService : AccessibilityService() {
                 }
             }
 
-            // Step 2: Type the message text into the chat compose box
+            // Step 2a: If this flow is a WhatsApp/Messenger call request, tap the Voice or Video Call button
             val activeFlow = pendingSocialFlow ?: return
+            if (activeFlow.callMode.isNotBlank()) {
+                val callKeywords = if (activeFlow.callMode == "video") {
+                    listOf("video call", "ভিডিও কল", "video_call")
+                } else {
+                    listOf("voice call", "audio call", "অডিও কল", "voice_call", "audio_call", "call")
+                }
+                val callBtn = findMatchingActionButton(root, callKeywords)
+                if (callBtn != null && performClickSafely(callBtn)) {
+                    pendingSocialFlow = null
+                } else {
+                    pendingSocialFlow = activeFlow.copy(lastActionTimeMs = now)
+                }
+                return
+            }
+
+            // Step 2b: Type the message text into the chat compose box
             if (activeFlow.messageText.isBlank()) {
                 pendingSocialFlow = null
                 return
@@ -468,6 +496,30 @@ class SathiScreenReaderService : AccessibilityService() {
         return null
     }
 
+    private fun findFirstYouTubeVideoCard(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        collectClickableItems(root, candidates, 0)
+        return candidates.firstOrNull { node ->
+            val combined = buildString {
+                append(node.text?.toString().orEmpty()).append(' ')
+                append(node.contentDescription?.toString().orEmpty()).append(' ')
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i)
+                    append(child?.text?.toString().orEmpty()).append(' ')
+                    append(child?.contentDescription?.toString().orEmpty()).append(' ')
+                }
+            }.lowercase()
+            val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+            val isNavOrFilter = viewId.contains("search") || viewId.contains("filter") ||
+                viewId.contains("chip") || viewId.contains("tab") || viewId.contains("voice") ||
+                combined.contains("search youtube") || combined.contains("navigate up") ||
+                combined.contains("filters") || combined.contains("clear") ||
+                combined.contains("sponsored") || combined.contains("advertisement") ||
+                combined.startsWith("ad ")
+            !isNavOrFilter && combined.trim().length >= 8
+        }
+    }
+
     private fun performClickSafely(node: AccessibilityNodeInfo): Boolean {
         if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         var parent = node.parent
@@ -620,6 +672,8 @@ class SathiScreenReaderService : AccessibilityService() {
         val transliteratedRecipient: String,
         val messageText: String,
         val sendAfterType: Boolean = false,
+        val callMode: String = "",
+        val autoPlayYouTube: Boolean = false,
         val recipientOpenedOrSearched: Boolean = false,
         val triedTransliteration: Boolean = false,
         val searchSubmittedAtMs: Long = 0L,
@@ -729,22 +783,50 @@ class SathiScreenReaderService : AccessibilityService() {
             recipientName: String,
             transliteratedRecipient: String,
             messageText: String,
-            sendAfterType: Boolean = false
+            sendAfterType: Boolean = false,
+            callMode: String = ""
         ) {
             val cleanRecipient = recipientName.trim()
             val cleanTranslit = transliteratedRecipient.trim()
             val cleanMsg = messageText.trim()
-            if (cleanRecipient.isEmpty() && cleanMsg.isEmpty()) return
+            val cleanCallMode = callMode.trim().lowercase()
+            if (cleanRecipient.isEmpty() && cleanMsg.isEmpty() && cleanCallMode.isEmpty()) return
             pendingSocialFlow = StagedSocialFlow(
                 targetPackages = targetPackages.toSet(),
                 recipientName = cleanRecipient,
                 transliteratedRecipient = cleanTranslit,
                 messageText = cleanMsg,
                 sendAfterType = sendAfterType,
+                callMode = cleanCallMode,
                 recipientOpenedOrSearched = false,
                 lastActionTimeMs = 0L,
                 expiresAtMs = System.currentTimeMillis() + 25_000L
             )
+        }
+
+        fun stagePendingYouTubeAutoPlay(query: String) {
+            if (query.isBlank()) return
+            val now = System.currentTimeMillis()
+            pendingSocialFlow = StagedSocialFlow(
+                targetPackages = setOf("com.google.android.youtube"),
+                recipientName = "",
+                transliteratedRecipient = "",
+                messageText = "",
+                autoPlayYouTube = true,
+                searchSubmittedAtMs = now,
+                lastActionTimeMs = now,
+                expiresAtMs = now + 18_000L
+            )
+        }
+
+        fun performGlobalHomeAction(): Boolean {
+            val svc = instance ?: return false
+            return runCatching { svc.performGlobalAction(GLOBAL_ACTION_HOME) }.getOrDefault(false)
+        }
+
+        fun performGlobalBackAction(): Boolean {
+            val svc = instance ?: return false
+            return runCatching { svc.performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)
         }
 
         fun performDirectScreenCommand(command: String, textToType: String = ""): Boolean {

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import com.example.core.SathiAnimationStyle
+import com.example.core.SathiColorTheme
 import com.example.core.SathiOrbStyle
 import kotlin.math.PI
 import kotlin.math.abs
@@ -741,4 +742,253 @@ fun drawSathiOrbOnAndroidCanvas(
         textSize = coreR * 0.34f
     }
     canvas.drawText("Sathi", cx, cy + coreR * 0.38f, labelPaint)
+}
+
+/**
+ * Ambient cosmic/aurora background layer behind the app surface, matching the living futuristic
+ * aesthetic while keeping text contrast crisp and honoring Reduce Motion / Battery Saver.
+ */
+@Composable
+fun SathiAnimatedCosmicBackground(
+    isDarkTheme: Boolean,
+    colorTheme: SathiColorTheme,
+    reduceMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "cosmic_bg")
+    val drift by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (reduceMotion) 36000 else 14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cosmic_drift"
+    )
+    val effectiveDrift = if (reduceMotion) 0.4f else drift
+    val accentColor = Color(colorTheme.previewPrimaryHex or 0xFF000000L)
+    val secondaryGlow = if (isDarkTheme) Color(0xFF8B5CF6) else accentColor
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        // Top-left & bottom-right drifting aurora orbs
+        val orb1Center = Offset(
+            x = w * (0.22f + 0.08f * cos(effectiveDrift)),
+            y = h * (0.18f + 0.05f * sin(effectiveDrift))
+        )
+        val orb2Center = Offset(
+            x = w * (0.80f - 0.09f * sin(effectiveDrift * 0.8f)),
+            y = h * (0.76f + 0.06f * cos(effectiveDrift * 0.7f))
+        )
+        val alphaTop = if (isDarkTheme) 0.22f else 0.14f
+        val alphaBot = if (isDarkTheme) 0.18f else 0.10f
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(accentColor.copy(alpha = alphaTop), Color.Transparent),
+                center = orb1Center,
+                radius = min(w, h) * 0.68f
+            ),
+            radius = min(w, h) * 0.68f,
+            center = orb1Center
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(secondaryGlow.copy(alpha = alphaBot), Color.Transparent),
+                center = orb2Center,
+                radius = min(w, h) * 0.62f
+            ),
+            radius = min(w, h) * 0.62f,
+            center = orb2Center
+        )
+
+        // Subtle neural horizon arc
+        val arcPath = Path().apply {
+            val yBase = h * 0.48f
+            moveTo(0f, yBase)
+            cubicTo(
+                w * 0.28f,
+                yBase - h * 0.06f * sin(effectiveDrift),
+                w * 0.72f,
+                yBase + h * 0.06f * cos(effectiveDrift),
+                w,
+                yBase
+            )
+        }
+        drawPath(
+            path = arcPath,
+            color = accentColor.copy(alpha = if (isDarkTheme) 0.14f else 0.09f),
+            style = Stroke(width = 2.5f)
+        )
+
+        // Crisp starfield micro-dots
+        if (isDarkTheme) {
+            for (i in 0 until 18) {
+                val fx = ((i * 73 + 19) % 100) / 100f
+                val fy = ((i * 41 + 11) % 100) / 100f
+                val twinkle = 0.25f + 0.45f * (0.5f + 0.5f * sin(effectiveDrift + i * 0.9f))
+                drawCircle(
+                    color = accentColor.copy(alpha = twinkle * 0.45f),
+                    radius = if (i % 3 == 0) 2.4f else 1.4f,
+                    center = Offset(w * fx, h * fy)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Luminous 3D orbital glass sphere matching the user's dark neon-glass reference design:
+ * glowing radial glass core + 3 angled rotating orbital rings + sparkling micro-particles.
+ */
+@Composable
+fun SathiHeroOrbitalSphere(
+    isActive: Boolean,
+    reduceMotion: Boolean,
+    primaryGlow: Color = Color(0xFF38BDF8),
+    secondaryGlow: Color = Color(0xFFFF3B5C),
+    accentGold: Color = Color(0xFFFDE047),
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "hero_orbital_sphere")
+    val orbitSpin by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = when {
+                    reduceMotion -> 24000
+                    isActive -> 5200
+                    else -> 11500
+                },
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "hero_orbit_spin"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = if (isActive) 1.07f else 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isActive) 820 else 2100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hero_orbit_pulse"
+    )
+    val effSpin = if (reduceMotion) 18f else orbitSpin
+    val effPulse = if (reduceMotion) 1f else pulse
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val center = Offset(cx, cy)
+        val maxR = min(w, h) / 2f
+        val sphereR = maxR * 0.71f * effPulse
+
+        // Ambient warm-crimson + cyan outer aura
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    secondaryGlow.copy(alpha = if (isActive) 0.48f else 0.34f),
+                    Color(0xFF991B3B).copy(alpha = 0.24f),
+                    primaryGlow.copy(alpha = if (isActive) 0.22f else 0.12f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = maxR
+            ),
+            radius = maxR,
+            center = center
+        )
+
+        // Luminous 3D ruby-crimson glass sphere body
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xBBFFE4EC),
+                    secondaryGlow.copy(alpha = 0.80f),
+                    Color(0xDD6D102D),
+                    Color(0xEE18081A)
+                ),
+                center = Offset(cx - sphereR * 0.24f, cy - sphereR * 0.28f),
+                radius = sphereR * 1.36f
+            ),
+            radius = sphereR,
+            center = center
+        )
+
+        // Top-left glossy glass specular crescent
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.38f),
+                    Color.Transparent
+                ),
+                center = Offset(cx - sphereR * 0.36f, cy - sphereR * 0.42f),
+                radius = sphereR * 0.56f
+            ),
+            radius = sphereR * 0.94f,
+            center = center
+        )
+
+        // Crisp glossy inner rim highlight
+        drawCircle(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.82f),
+                    primaryGlow.copy(alpha = 0.65f),
+                    secondaryGlow.copy(alpha = 0.82f),
+                    Color.White.copy(alpha = 0.62f)
+                )
+            ),
+            radius = sphereR,
+            center = center,
+            style = Stroke(width = 2.6f)
+        )
+
+        // 3 Multi-angled atomic orbital rings around the sphere
+        val ringAngles = floatArrayOf(-38f + effSpin * 0.22f, 32f - effSpin * 0.18f, 88f + effSpin * 0.14f)
+        val ringColors = listOf(Color(0xFFFFD6E0), primaryGlow.copy(alpha = 0.94f), accentGold.copy(alpha = 0.90f))
+
+        for (idx in ringAngles.indices) {
+            rotate(degrees = ringAngles[idx], pivot = center) {
+                val rx = maxR * (0.93f - idx * 0.03f)
+                val ry = maxR * (0.38f + idx * 0.03f)
+                drawOval(
+                    color = ringColors[idx],
+                    topLeft = Offset(cx - rx, cy - ry),
+                    size = Size(rx * 2f, ry * 2f),
+                    style = Stroke(width = if (isActive) 3.0f else 2.2f)
+                )
+
+                // Orbiting luminous particle dot along each ring
+                val rad = (effSpin + idx * 120f) * (PI / 180.0).toFloat()
+                val dotOffset = Offset(cx + cos(rad) * rx, cy + sin(rad) * ry)
+                drawCircle(
+                    color = ringColors[idx],
+                    radius = if (isActive) 4.6f else 3.5f,
+                    center = dotOffset
+                )
+            }
+        }
+
+        // Sparkling particles inside/around the glass sphere
+        for (p in 0 until 12) {
+            val a = (effSpin * 0.015f) + p * 0.68f
+            val dist = maxR * (0.45f + (p % 4) * 0.13f)
+            val px = cx + cos(a) * dist
+            val py = cy + sin(a * 1.15f) * dist
+            drawCircle(
+                color = if (p % 2 == 0) Color.White.copy(alpha = 0.72f) else primaryGlow.copy(alpha = 0.75f),
+                radius = if (p % 3 == 0) 2.3f else 1.4f,
+                center = Offset(px, py)
+            )
+        }
+    }
 }

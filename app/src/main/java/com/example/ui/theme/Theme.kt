@@ -63,24 +63,24 @@ private val SathiDarkColorScheme = darkColorScheme(
 
 private val SathiOceanColorScheme = darkColorScheme(
     primary = Color(0xFF38BDF8),
-    onPrimary = Color(0xFF03192B),
-    primaryContainer = Color(0xFF0E3960),
-    onPrimaryContainer = Color(0xFFCFF2FF),
+    onPrimary = Color(0xFF021626),
+    primaryContainer = Color(0xFF0B2F52),
+    onPrimaryContainer = Color(0xFFD6F4FF),
     secondary = Color(0xFF60A5FA),
-    onSecondary = Color(0xFF051A36),
-    secondaryContainer = Color(0xFF102E52),
+    onSecondary = Color(0xFF041630),
+    secondaryContainer = Color(0xFF0C2344),
     onSecondaryContainer = Color(0xFFDBEAFE),
-    tertiary = Color(0xFF2DD4BF),
-    onTertiary = Color(0xFF002B25),
-    tertiaryContainer = Color(0xFF0D4446),
-    onTertiaryContainer = Color(0xFFCCFBF1),
-    background = Color(0xFF051326),
-    onBackground = Color(0xFFF0F7FF),
-    surface = Color(0xFF091B36),
-    onSurface = Color(0xFFF0F7FF),
-    surfaceVariant = Color(0xFF0D2548),
+    tertiary = Color(0xFF22D3EE),
+    onTertiary = Color(0xFF002930),
+    tertiaryContainer = Color(0xFF083644),
+    onTertiaryContainer = Color(0xFFCFFAFE),
+    background = Color(0xFF020612),
+    onBackground = Color(0xFFF3F8FF),
+    surface = Color(0xFF061022),
+    onSurface = Color(0xFFF3F8FF),
+    surfaceVariant = Color(0xFF0A1B36),
     onSurfaceVariant = Color(0xFFA7C4E5),
-    outline = Color(0xFF284D7B)
+    outline = Color(0xFF1F4E7A)
 )
 
 private val SathiAuroraColorScheme = darkColorScheme(
@@ -336,9 +336,9 @@ fun sathiHorizonBackgroundBrush(
     return when (colorTheme) {
         SathiColorTheme.OCEAN -> Brush.verticalGradient(
             colorStops = arrayOf(
-                0.00f to Color(0xFF04142B),
-                0.42f to Color(0xFF082246),
-                1.00f to Color(0xFF030E20)
+                0.00f to Color(0xFF01030A),
+                0.42f to Color(0xFF041024),
+                1.00f to Color(0xFF010309)
             )
         )
         SathiColorTheme.AURORA_VIOLET -> Brush.verticalGradient(

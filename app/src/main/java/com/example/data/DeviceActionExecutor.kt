@@ -5,10 +5,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
@@ -39,9 +41,11 @@ class DeviceActionExecutor(context: Context) {
         return when (type) {
             PhoneActionType.NONE,
             PhoneActionType.WEB_SEARCH,
-            PhoneActionType.GENERATE_IMAGE -> ActionOutcome.Executed("")
+            PhoneActionType.GENERATE_IMAGE,
+            PhoneActionType.ADD_TASKS,
+            PhoneActionType.MORNING_BRIEFING -> ActionOutcome.Executed("")
 
-            PhoneActionType.YOUTUBE -> openYouTube(param, language)
+            PhoneActionType.YOUTUBE -> openYouTube(param, language, autoPlay = secondary == "autoplay")
             PhoneActionType.SET_ALARM -> setAlarm(param, secondary, language)
             PhoneActionType.SET_TIMER -> setTimer(param, secondary, language)
             PhoneActionType.ADD_REMINDER -> openCalendarReminder(param, language)
@@ -50,8 +54,19 @@ class DeviceActionExecutor(context: Context) {
             PhoneActionType.VOLUME_UP -> adjustVolume(AudioManager.ADJUST_RAISE, language)
             PhoneActionType.VOLUME_DOWN -> adjustVolume(AudioManager.ADJUST_LOWER, language)
             PhoneActionType.OPEN_APP -> openInstalledApp(param, language)
+            PhoneActionType.GO_HOME -> goHomeScreen(language)
+            PhoneActionType.GO_BACK -> goBackScreen(language)
             PhoneActionType.CALL_CONFIRM -> ActionOutcome.NeedsConfirmation(
                 PendingConfirmation(PhoneActionType.CALL_CONFIRM, param.ifBlank { "" })
+            )
+            PhoneActionType.WHATSAPP_CALL -> ActionOutcome.NeedsConfirmation(
+                PendingConfirmation(
+                    type = PhoneActionType.WHATSAPP_CALL,
+                    target = "WhatsApp",
+                    messageBody = secondary.ifBlank { "voice" },
+                    extraParam = "whatsapp",
+                    recipientName = recipient
+                )
             )
             PhoneActionType.SMS_CONFIRM -> ActionOutcome.NeedsConfirmation(
                 PendingConfirmation(
@@ -93,6 +108,114 @@ class DeviceActionExecutor(context: Context) {
                 language = language
             )
         }
+    }
+
+    private fun goHomeScreen(language: SathiLanguage): ActionOutcome {
+        val accOk = SathiScreenReaderService.performGlobalHomeAction()
+        if (accOk) {
+            return ActionOutcome.Executed(
+                if (language == SathiLanguage.BN) "হোম স্ক্রিনে যাওয়া হয়েছে" else "Returned to Home screen"
+            )
+        }
+        return try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(homeIntent)
+            ActionOutcome.Executed(
+                if (language == SathiLanguage.BN) "হোম স্ক্রিনে যাওয়া হয়েছে" else "Returned to Home screen"
+            )
+        } catch (_: Exception) {
+            ActionOutcome.Failed(
+                if (language == SathiLanguage.BN) "হোম স্ক্রিনে যাওয়া যায়নি।" else "Could not navigate to Home screen."
+            )
+        }
+    }
+
+    private fun goBackScreen(language: SathiLanguage): ActionOutcome {
+        return if (SathiScreenReaderService.performGlobalBackAction()) {
+            ActionOutcome.Executed(
+                if (language == SathiLanguage.BN) "পেছনে ফেরা হয়েছে" else "Navigated back"
+            )
+        } else {
+            ActionOutcome.Failed(
+                if (language == SathiLanguage.BN) {
+                    "ব্যাক যেতে সেটিংস থেকে স্ক্রিন ডাটা রিডার (Accessibility) চালু করুন।"
+                } else {
+                    "Enable Screen Data Reader (Accessibility) in Settings to go back automatically."
+                }
+            )
+        }
+    }
+
+    fun executeConfirmedWhatsAppCall(
+        recipientName: String,
+        callMode: String = "voice",
+        language: SathiLanguage
+    ): ActionOutcome {
+        val rawRecipient = recipientName.trim()
+        val contactMatch = if (rawRecipient.isNotBlank()) resolveContactMatch(rawRecipient) else Pair("", "")
+        val resolvedName = contactMatch.first.ifBlank { rawRecipient }
+        val translitRecipient = transliterateBnToLatin(rawRecipient)
+        val normalizedMode = if (callMode.lowercase().contains("video")) "video" else "voice"
+        val waPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+        SathiScreenReaderService.stagePendingSocialFlow(
+            targetPackages = waPackages,
+            recipientName = resolvedName,
+            transliteratedRecipient = translitRecipient,
+            messageText = "",
+            sendAfterType = false,
+            callMode = normalizedMode
+        )
+
+        val pm = appContext.packageManager
+        val installedPkg = waPackages.firstOrNull { pkg -> pm.getLaunchIntentForPackage(pkg) != null }
+        val waPhone = normalizeWhatsAppNumber(contactMatch.second.ifBlank { resolvePhoneDigits(rawRecipient) })
+        if (waPhone.length >= 10) {
+            try {
+                val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=$waPhone")).apply {
+                    if (installedPkg != null) setPackage(installedPkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appContext.startActivity(waIntent)
+                return ActionOutcome.Executed(
+                    if (language == SathiLanguage.BN) {
+                        "হোয়াটসঅ্যাপে $resolvedName-কে কল করার জন্য চ্যাট খোলা হয়েছে।"
+                    } else {
+                        "Opening WhatsApp to call $resolvedName."
+                    }
+                )
+            } catch (_: Exception) {
+            }
+        }
+        if (installedPkg != null) {
+            pm.getLaunchIntentForPackage(installedPkg)?.let { launch ->
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(launch)
+                val accActive = SathiScreenReaderService.isAccessibilityEnabled(appContext)
+                return ActionOutcome.Executed(
+                    if (language == SathiLanguage.BN) {
+                        if (accActive && resolvedName.isNotBlank()) {
+                            "হোয়াটসঅ্যাপ খোলা হয়েছে — '$resolvedName'-কে খুঁজে কল দেওয়া হচ্ছে।"
+                        } else {
+                            "হোয়াটসঅ্যাপ খোলা হয়েছে — '$resolvedName'-কে কল করুন।"
+                        }
+                    } else {
+                        if (accActive && resolvedName.isNotBlank()) {
+                            "Opened WhatsApp — locating '$resolvedName' to start the call."
+                        } else {
+                            "Opened WhatsApp for calling '$resolvedName'."
+                        }
+                    }
+                )
+            }
+        }
+        return ActionOutcome.Failed(
+            if (language == SathiLanguage.BN) "ফোনে WhatsApp ইনস্টল করা পাওয়া যায়নি।"
+            else "WhatsApp is not installed on this device."
+        )
     }
 
     fun executeEmergencySos(
@@ -437,12 +560,15 @@ class DeviceActionExecutor(context: Context) {
         }
     }
 
-    private fun openYouTube(query: String, language: SathiLanguage): ActionOutcome {
+    private fun openYouTube(query: String, language: SathiLanguage, autoPlay: Boolean = false): ActionOutcome {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) {
             return openInstalledApp("YouTube", language)
         }
         return try {
+            if (autoPlay) {
+                SathiScreenReaderService.stagePendingYouTubeAutoPlay(cleanQuery)
+            }
             val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
             val searchUri = Uri.parse("https://www.youtube.com/results?search_query=$encoded")
             val pm = appContext.packageManager
@@ -454,7 +580,11 @@ class DeviceActionExecutor(context: Context) {
             }
             appContext.startActivity(intent)
             ActionOutcome.Executed(
-                if (language == SathiLanguage.BN) "ইউটিউবে '$cleanQuery' খোঁজা হচ্ছে" else "Searching YouTube for '$cleanQuery'"
+                if (language == SathiLanguage.BN) {
+                    if (autoPlay) "ইউটিউবে '$cleanQuery' চালু করা হচ্ছে" else "ইউটিউবে '$cleanQuery' খোঁজা হচ্ছে"
+                } else {
+                    if (autoPlay) "Playing '$cleanQuery' on YouTube" else "Searching YouTube for '$cleanQuery'"
+                }
             )
         } catch (_: Exception) {
             try {
@@ -669,10 +799,42 @@ class DeviceActionExecutor(context: Context) {
             val pm = appContext.packageManager
             val queryLower = appQuery.lowercase().trim()
 
-            // 1. Settings shortcut
-            if (queryLower.contains("setting") || queryLower.contains("সেটিং")) {
-                appContext.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return ActionOutcome.Executed(if (language == SathiLanguage.BN) "সেটিংস খোলা হয়েছে" else "Opened Settings")
+            // 1. Specific Android Settings sub-screen routing (Display, Wi-Fi, Bluetooth, Sound, Battery, etc.)
+            if (queryLower.contains("setting") || queryLower.contains("সেটিং") ||
+                queryLower.contains("display") || queryLower.contains("ডিসপ্লে") ||
+                queryLower.contains("brightness") || queryLower.contains("ব্রাইটনেস")
+            ) {
+                val (settingsAction, labelBn, labelEn) = when {
+                    queryLower.contains("display") || queryLower.contains("ডিসপ্লে") ||
+                        queryLower.contains("brightness") || queryLower.contains("ব্রাইটনেস") ->
+                        Triple(Settings.ACTION_DISPLAY_SETTINGS, "ডিসপ্লে সেটিংস খোলা হয়েছে", "Opened Display Settings")
+                    queryLower.contains("wifi") || queryLower.contains("wi-fi") ||
+                        queryLower.contains("ওয়াইফাই") || queryLower.contains("ওয়াইফাই") || queryLower.contains("ওয়াই-ফাই") ->
+                        Triple(Settings.ACTION_WIFI_SETTINGS, "ওয়াই-ফাই সেটিংস খোলা হয়েছে", "Opened Wi-Fi Settings")
+                    queryLower.contains("bluetooth") || queryLower.contains("ব্লুটুথ") ->
+                        Triple(Settings.ACTION_BLUETOOTH_SETTINGS, "ব্লুটুথ সেটিংস খোলা হয়েছে", "Opened Bluetooth Settings")
+                    queryLower.contains("sound") || queryLower.contains("সাউন্ড") || queryLower.contains("অডিও") ->
+                        Triple(Settings.ACTION_SOUND_SETTINGS, "সাউন্ড সেটিংস খোলা হয়েছে", "Opened Sound Settings")
+                    queryLower.contains("battery") || queryLower.contains("ব্যাটারি") ->
+                        Triple(Intent.ACTION_POWER_USAGE_SUMMARY, "ব্যাটারি সেটিংস খোলা হয়েছে", "Opened Battery Settings")
+                    queryLower.contains("location") || queryLower.contains("লোকেশন") ->
+                        Triple(Settings.ACTION_LOCATION_SOURCE_SETTINGS, "লোকেশন সেটিংস খোলা হয়েছে", "Opened Location Settings")
+                    queryLower.contains("accessibility") || queryLower.contains("অ্যাক্সেসিবিলিটি") ->
+                        Triple(Settings.ACTION_ACCESSIBILITY_SETTINGS, "অ্যাক্সেসিবিলিটি সেটিংস খোলা হয়েছে", "Opened Accessibility Settings")
+                    queryLower.contains("storage") || queryLower.contains("স্টোরেজ") ->
+                        Triple(Settings.ACTION_INTERNAL_STORAGE_SETTINGS, "স্টোরেজ সেটিংস খোলা হয়েছে", "Opened Storage Settings")
+                    queryLower.contains("app") || queryLower.contains("অ্যাপ") ->
+                        Triple(Settings.ACTION_APPLICATION_SETTINGS, "অ্যাপ সেটিংস খোলা হয়েছে", "Opened App Settings")
+                    else -> Triple(Settings.ACTION_SETTINGS, "সেটিংস খোলা হয়েছে", "Opened Settings")
+                }
+                val launched = runCatching {
+                    appContext.startActivity(Intent(settingsAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }.getOrDefault(false)
+                if (!launched) {
+                    appContext.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                return ActionOutcome.Executed(if (language == SathiLanguage.BN) labelBn else labelEn)
             }
 
             // 2. Known popular apps (YouTube, Facebook, Instagram, TikTok, Messenger, WhatsApp, etc.)
@@ -864,6 +1026,20 @@ class DeviceActionExecutor(context: Context) {
                 val wordLatin = if (word.any { it in '\u0980'..'\u09FF' }) transliterateBnToLatin(word) else word.lowercase()
                 wordLatin.contains(queryLatin) || phoneticSkeleton(wordLatin) == querySkel ||
                     (querySkel.length >= 3 && phoneticSkeleton(wordLatin).contains(querySkel))
+            }
+        }
+
+        fun getDeviceBatteryPercent(context: Context): Int? {
+            return try {
+                val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                val prop = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                if (prop != null && prop in 1..100) return prop
+                val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else null
+            } catch (_: Exception) {
+                null
             }
         }
     }

@@ -53,19 +53,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.StopScreenShare
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.BubbleChart
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DarkMode
@@ -73,6 +81,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Emergency
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
@@ -83,30 +92,32 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
+import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbCloudy
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -137,6 +148,7 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
@@ -171,6 +183,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -179,6 +192,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MainActivity
 import com.example.R
 import com.example.core.BitmapUtils
+import com.example.core.LocalSettingsState
 import com.example.core.SathiAnimationStyle
 import com.example.core.SathiOrbStyle
 import com.example.core.SathiPreferences
@@ -186,12 +200,16 @@ import com.example.core.SathiThemeMode
 import com.example.data.SathiAiService
 import com.example.model.ChatMessage
 import com.example.model.ChatSession
+import com.example.model.LiveWeatherInfo
 import com.example.model.PhoneActionType
 import com.example.model.PlanTier
+import com.example.model.SathiErrorEntry
 import com.example.model.SathiLanguage
 import com.example.model.SathiMood
 import com.example.model.SathiTaskItem
 import com.example.model.UserEmotion
+import com.example.model.UserProfile
+import com.example.model.WebSource
 import com.example.overlay.SathiFloatingService
 import com.example.overlay.SathiScreenReaderService
 import com.example.overlay.SathiScreenShareService
@@ -205,6 +223,11 @@ import com.example.ui.theme.SathiListeningOrbPink
 import com.example.ui.theme.SathiSpeakingOrbTeal
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -247,12 +270,28 @@ fun HomeVoiceScreen(
     val gameModePaused by SathiScreenReaderService.isGameModePaused.collectAsStateWithLifecycle()
     val multimediaState by viewModel.multimediaMonitorState.collectAsStateWithLifecycle()
     val latestIncomingBriefing by viewModel.latestIncomingBriefing.collectAsStateWithLifecycle()
+    val todayHeadlines by viewModel.todayHeadlines.collectAsStateWithLifecycle()
+    val deepResearchSheetSources by viewModel.deepResearchSheetSources.collectAsStateWithLifecycle()
+    val batteryPercent by viewModel.batteryPercent.collectAsStateWithLifecycle()
+    val errorBoxEntries by viewModel.errorBoxEntries.collectAsStateWithLifecycle()
+    val backgroundSyncBusy by viewModel.backgroundSyncBusy.collectAsStateWithLifecycle()
+    val liveWeather by viewModel.liveWeather.collectAsStateWithLifecycle()
+    val weatherLoading by viewModel.weatherLoading.collectAsStateWithLifecycle()
+
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(30_000L)
+        }
+    }
 
     val language = SathiLanguage.fromCode(profile?.preferredLanguage)
     val isOffline = viewModel.isUsingOfflineMode()
     var typedInput by remember { mutableStateOf("") }
     var showMicRationale by remember { mutableStateOf(false) }
     var showMediaSheet by remember { mutableStateOf(false) }
+    var showUserProfileSheet by remember { mutableStateOf(false) }
     var showImageCreateDialog by remember { mutableStateOf(false) }
     var imageCreatePrompt by remember { mutableStateOf("") }
     var homeReferenceBitmapForGen by remember { mutableStateOf<Bitmap?>(null) }
@@ -537,7 +576,7 @@ fun HomeVoiceScreen(
                     },
                     leadingContent = {
                         Icon(
-                            imageVector = if (screenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                            imageVector = if (screenSharing) Icons.AutoMirrored.Filled.StopScreenShare else Icons.AutoMirrored.Filled.ScreenShare,
                             contentDescription = null,
                             tint = if (screenSharing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
                         )
@@ -815,11 +854,17 @@ fun HomeVoiceScreen(
                                     quickKeyPasteNotice = if (language == SathiLanguage.BN) "চাবি পেস্ট হয়েছে ✓" else "Key pasted ✓"
                                 }
                             },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "পেস্ট" else "Paste",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (isOwnerAdmin) {
                             OutlinedButton(
@@ -827,11 +872,17 @@ fun HomeVoiceScreen(
                                     showQuickKeyAdminDialog = false
                                     onOpenAdminPanel()
                                 },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (language == SathiLanguage.BN) "অ্যাডমিন" else "Admin")
+                                Text(
+                                    text = if (language == SathiLanguage.BN) "অ্যাডমিন" else "Admin",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -922,29 +973,47 @@ fun HomeVoiceScreen(
                                     quickPromptInput = clipText
                                 }
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "পেস্ট" else "Paste",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = {
                                 quickPromptInput = ""
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("dialog_clear_system_prompt_button")
                         ) {
-                            Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "মুছুন" else "Clear",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = {
                                 quickPromptInput = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (language == SathiLanguage.BN) "ডিফল্ট" else "Default")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "ডিফল্ট" else "Default",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1109,6 +1178,50 @@ fun HomeVoiceScreen(
         )
     }
 
+    deepResearchSheetSources?.let { panelSources ->
+        DeepResearchResultsSheet(
+            sources = panelSources,
+            language = language,
+            onOpenUrl = { url ->
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            },
+            onAskMore = { topic ->
+                viewModel.dismissDeepResearchPanel()
+                viewModel.sendUserMessage(
+                    if (language == SathiLanguage.BN) "$topic সম্পর্কে বিস্তারিত বলো"
+                    else "Tell me more details about: $topic",
+                    speakReply = true
+                )
+            },
+            onDismiss = { viewModel.dismissDeepResearchPanel() }
+        )
+    }
+
+    if (showUserProfileSheet) {
+        UserProfileAndBackgroundSheet(
+            profile = profile,
+            localSettings = localSettings,
+            language = language,
+            batteryPercent = batteryPercent,
+            errorBoxEntries = errorBoxEntries,
+            backgroundSyncBusy = backgroundSyncBusy,
+            onToggleProfileEnable = { viewModel.setUserProfileEnabled(it) },
+            onSaveProfile = { name, title, bio -> viewModel.saveUserProfileDetails(name, title, bio) },
+            onToggleBackgroundEnable = { viewModel.setBackgroundAssistantEnabled(it) },
+            onToggleAnimatedBg = { viewModel.setAnimatedBackgroundEnabled(it) },
+            onRunBackgroundUpdate = { viewModel.runBackgroundUpdateNow(context) },
+            onScanErrors = { viewModel.runErrorBoxDiagnostics(context) },
+            onClearErrors = { viewModel.clearErrorBox() },
+            onDismissError = { viewModel.dismissErrorEntry(it) },
+            onCopyError = { text ->
+                clipboard.setText(AnnotatedString(text))
+            },
+            onDismiss = { showUserProfileSheet = false }
+        )
+    }
+
     pendingConfirmation?.let { confirm ->
         var editedTarget by remember(confirm) { mutableStateOf(confirm.target) }
         var editedRecipient by remember(confirm) { mutableStateOf(confirm.recipientName) }
@@ -1119,7 +1232,8 @@ fun HomeVoiceScreen(
             icon = {
                 Icon(
                     imageVector = when (confirm.type) {
-                        PhoneActionType.CALL_CONFIRM -> Icons.Default.Phone
+                        PhoneActionType.CALL_CONFIRM,
+                        PhoneActionType.WHATSAPP_CALL -> Icons.Default.Phone
                         PhoneActionType.SOCIAL_MESSAGE_CONFIRM -> Icons.AutoMirrored.Filled.Send
                         else -> Icons.Default.Sms
                     },
@@ -1131,6 +1245,7 @@ fun HomeVoiceScreen(
                     if (language == SathiLanguage.BN) {
                         when (confirm.type) {
                             PhoneActionType.CALL_CONFIRM -> "কল করার অনুমতি দিন"
+                            PhoneActionType.WHATSAPP_CALL -> "WhatsApp কল নিশ্চিত করুন"
                             PhoneActionType.SOCIAL_MESSAGE_CONFIRM ->
                                 if (confirm.messageBody.isBlank() && confirm.recipientName.isNotBlank()) {
                                     "${confirm.target}-এ বন্ধু খুঁজুন"
@@ -1142,6 +1257,7 @@ fun HomeVoiceScreen(
                     } else {
                         when (confirm.type) {
                             PhoneActionType.CALL_CONFIRM -> "Confirm Phone Call"
+                            PhoneActionType.WHATSAPP_CALL -> "Confirm WhatsApp Call"
                             PhoneActionType.SOCIAL_MESSAGE_CONFIRM ->
                                 if (confirm.messageBody.isBlank() && confirm.recipientName.isNotBlank()) {
                                     "Find Friend on ${confirm.target}"
@@ -1156,6 +1272,28 @@ fun HomeVoiceScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (confirm.type) {
+                        PhoneActionType.WHATSAPP_CALL -> {
+                            Text(
+                                text = if (language == SathiLanguage.BN) {
+                                    "হোয়াটসঅ্যাপে ${if (editedMessage == "video") "ভিডিও কল" else "ভয়েস কল"} করার জন্য বন্ধুর নাম/নম্বর নিশ্চিত করুন:"
+                                } else {
+                                    "Confirm contact name/phone for WhatsApp ${if (editedMessage == "video") "video" else "voice"} call:"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            OutlinedTextField(
+                                value = editedRecipient,
+                                onValueChange = { editedRecipient = it },
+                                label = {
+                                    Text(if (language == SathiLanguage.BN) "বন্ধুর নাম বা নম্বর" else "Friend name or phone")
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("confirm_recipient_input")
+                            )
+                        }
                         PhoneActionType.SOCIAL_MESSAGE_CONFIRM -> {
                             Text(
                                 text = if (language == SathiLanguage.BN) {
@@ -1315,17 +1453,20 @@ fun HomeVoiceScreen(
         Column(
             modifier = modifier.fillMaxSize()
         ) {
-            // Gemini-Style Header Bar: [≡ History]  Sathi Avatar & Title  [✏️ New Chat] [Float] [বাংলা/EN]
+            val isNightNow = localSettings.themeMode == SathiThemeMode.NIGHT || localSettings.colorTheme.isDarkPalette
+            val neonGlassFill = if (isNightNow) Color(0xCC061124) else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+            val neonBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+
+            // Clean Symmetric Neon-Glass Header Row (Left: Drawer | Center: Sathi AI Pill | Right: Settings, +, Theme)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     IconButton(
                         onClick = { scope.launch { drawerState.open() } },
@@ -1333,43 +1474,23 @@ fun HomeVoiceScreen(
                             .size(48.dp)
                             .testTag("drawer_menu_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Menu,
-                            contentDescription = if (language == SathiLanguage.BN) "কথোপকথন তালিকা খুলুন" else "Open conversation history"
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(13.dp),
+                            color = neonGlassFill,
+                            border = BorderStroke(1.2.dp, neonBorder),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.ChatBubbleOutline,
+                                    contentDescription = if (language == SathiLanguage.BN) "কথোপকথন তালিকা খুলুন" else "Open conversation history",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
-                    Image(
-                        painter = painterResource(id = R.drawable.img_sathi_companion),
-                        contentDescription = "Sathi Avatar",
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "Sathi AI",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val plan = profile?.effectivePlan() ?: PlanTier.FREE
-                        Text(
-                            text = "${if (language == SathiLanguage.BN) plan.labelBn else plan.labelEn} • 🔥 ${localSettings.dailyStreakCount}d",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
                     if (isOffline) {
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1380,27 +1501,92 @@ fun HomeVoiceScreen(
                                 contentDescription = "Offline Mode",
                                 modifier = Modifier
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    .size(16.dp),
+                                    .size(15.dp),
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                     }
+                }
 
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (isNightNow) Color(0xD90A2548) else neonGlassFill,
+                        border = BorderStroke(1.2.dp, neonBorder.copy(alpha = 0.78f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("user_profile_button")
+                            .clickable { showUserProfileSheet = true }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_sathi_companion),
+                                contentDescription = "Sathi Avatar",
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .border(1.2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(
+                                    text = "Sathi AI",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val plan = profile?.effectivePlan() ?: PlanTier.FREE
+                                Text(
+                                    text = "${if (language == SathiLanguage.BN) plan.labelBn else plan.labelEn} • 🔥${localSettings.dailyStreakCount}d",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     IconButton(
                         onClick = { showQuickKeyAdminDialog = true },
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("top_admin_key_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.VpnKey,
-                            contentDescription = if (language == SathiLanguage.BN) "Google চাবি ও অ্যাডমিন" else "Google Key & Admin",
-                            tint = if (localSettings.googleKeyVerified || localSettings.customGeminiApiKey.isNotBlank()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.secondary
+                        Surface(
+                            shape = RoundedCornerShape(13.dp),
+                            color = neonGlassFill,
+                            border = BorderStroke(1.2.dp, neonBorder),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = if (language == SathiLanguage.BN) "Google চাবি ও অ্যাডমিন" else "Google Key & Admin",
+                                    tint = if (localSettings.googleKeyVerified || localSettings.customGeminiApiKey.isNotBlank()) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary
+                                    },
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
-                        )
+                        }
                     }
 
                     IconButton(
@@ -1409,55 +1595,112 @@ fun HomeVoiceScreen(
                             .size(48.dp)
                             .testTag("new_chat_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.EditNote,
-                            contentDescription = if (language == SathiLanguage.BN) "নতুন কথোপকথন" else "New chat",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(13.dp),
+                            color = neonGlassFill,
+                            border = BorderStroke(1.2.dp, neonBorder),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = if (language == SathiLanguage.BN) "নতুন কথোপকথন" else "New chat",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
 
-                    val isNightNow = localSettings.themeMode == SathiThemeMode.NIGHT
-                    AssistChip(
+                    IconButton(
                         onClick = { viewModel.toggleDayNightTheme() },
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("theme_toggle_button"),
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isNightNow) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                contentDescription = if (language == SathiLanguage.BN) "দিন বা রাতের কালার পরিবর্তন করুন" else "Switch Day or Night theme",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = if (isNightNow) {
-                                    if (language == SathiLanguage.BN) "রাত" else "Night"
-                                } else {
-                                    if (language == SathiLanguage.BN) "দিন" else "Day"
-                                },
-                                maxLines = 1
-                            )
+                            .size(48.dp)
+                            .testTag("theme_toggle_button")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(13.dp),
+                            color = neonGlassFill,
+                            border = BorderStroke(1.2.dp, neonBorder),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (localSettings.themeMode == SathiThemeMode.NIGHT) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                    contentDescription = if (language == SathiLanguage.BN) "দিন বা রাতের কালার পরিবর্তন করুন" else "Switch Day or Night theme",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
-                    )
-
-                    AssistChip(
-                        onClick = {
-                            val next = if (language == SathiLanguage.BN) SathiLanguage.EN else SathiLanguage.BN
-                            viewModel.updateLanguageAndVoice(next, viewModel.currentVoice())
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Translate,
-                                contentDescription = "Language",
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        label = { Text(if (language == SathiLanguage.BN) "বাংলা" else "EN", maxLines = 1) }
-                    )
+                    }
                 }
+            }
+
+            // Centered Live Greeting, Crisp Digital Clock & Cyan Date Line (Screenshot Header Block)
+            val cal = remember(nowMillis) { Calendar.getInstance().apply { timeInMillis = nowMillis } }
+            val hourOfDay = cal.get(Calendar.HOUR_OF_DAY)
+            val displayGreetingName = if (localSettings.userProfileEnabled) {
+                localSettings.userTitle.ifBlank { profile?.userName.orEmpty().ifBlank { "বস" } }
+            } else {
+                if (language == SathiLanguage.BN) "বন্ধু" else "Friend"
+            }
+            val timeGreeting = if (language == SathiLanguage.BN) {
+                when (hourOfDay) {
+                    in 5..11 -> "শুভ সকাল, $displayGreetingName"
+                    in 12..16 -> "শুভ অপরাহ্ণ, $displayGreetingName"
+                    in 17..20 -> "শুভ সন্ধ্যা, $displayGreetingName"
+                    else -> "শুভ রাত্রি, $displayGreetingName"
+                }
+            } else {
+                when (hourOfDay) {
+                    in 5..11 -> "Good morning, $displayGreetingName"
+                    in 12..16 -> "Good afternoon, $displayGreetingName"
+                    in 17..20 -> "Good evening, $displayGreetingName"
+                    else -> "Good night, $displayGreetingName"
+                }
+            }
+            val clockText = remember(nowMillis) {
+                SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(nowMillis))
+            }
+            val dateText = remember(nowMillis) {
+                SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(Date(nowMillis))
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .testTag("home_clock_header"),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = timeGreeting,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = clockText,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    letterSpacing = 0.5.sp
+                )
+                Text(
+                    text = dateText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.80f))
+                )
             }
 
         // Announcement Banner from Admin Panel
@@ -1605,13 +1848,82 @@ fun HomeVoiceScreen(
             }
         }
 
-        // Error or Info Banner
+        // Dedicated Active Error Box or Info Banner
         val activeError = voiceState.speechErrorMessage ?: (banner as? UiBannerState.Error)?.message
         val activeInfo = (banner as? UiBannerState.Info)?.message
-        AnimatedVisibility(visible = !activeError.isNullOrBlank() || !activeInfo.isNullOrBlank()) {
-            val isErr = !activeError.isNullOrBlank()
+        AnimatedVisibility(visible = !activeError.isNullOrBlank()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("sathi_error_box_active")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = "Error",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (language == SathiLanguage.BN) "এরর বক্স (Error Box)" else "Error Box",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            IconButton(
+                                onClick = { clipboard.setText(AnnotatedString(activeError.orEmpty())) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "Copy error",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.clearBanner() },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Close error",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = activeError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(visible = activeError.isNullOrBlank() && !activeInfo.isNullOrBlank()) {
             Surface(
-                color = if (isErr) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                color = MaterialTheme.colorScheme.primaryContainer,
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1619,15 +1931,20 @@ fun HomeVoiceScreen(
                     .clickable { viewModel.clearBanner() }
             ) {
                 Text(
-                    text = activeError ?: activeInfo.orEmpty(),
+                    text = activeInfo.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isErr) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
         }
 
-        // Top Offline & Online Quick Questions Strip (always visible even when network/electricity is off)
+        val showActiveDock = messages.size > 1 ||
+            voiceState.listening ||
+            voiceState.speaking ||
+            voiceState.liveSessionActive ||
+            isThinking
+
         val topQuickQuestions = if (language == SathiLanguage.BN) {
             listOf(
                 "তোমার নাম কী?",
@@ -1649,37 +1966,8 @@ fun HomeVoiceScreen(
                 "5 kg to grams"
             )
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp, bottom = 2.dp)
-        ) {
-            Text(
-                text = if (isOffline) {
-                    if (language == SathiLanguage.BN) "অফলাইন ও দ্রুত প্রশ্ন (নেট ছাড়াও জিজ্ঞাসা করুন):" else "Offline & Quick Questions:"
-                } else {
-                    if (language == SathiLanguage.BN) "দ্রুত প্রশ্ন:" else "Quick Questions:"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-            )
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.testTag("top_quick_questions_row")
-            ) {
-                items(topQuickQuestions) { prompt ->
-                    AssistChip(
-                        onClick = { viewModel.sendUserMessage(prompt, speakReply = true) },
-                        label = { Text(prompt, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                }
-            }
-        }
 
-        // Conversation List with Centered AI Logo in the Yellow-Pink middle zone
+        // Conversation List with Luminous 3D Orbital Hero Orb + Weather & Quick Cards (Clean Reference Hero)
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
@@ -1688,15 +1976,21 @@ fun HomeVoiceScreen(
             CenterSathiAiLogo(
                 isProminent = messages.size <= 1,
                 isActive = voiceState.listening || voiceState.speaking || isThinking,
+                reduceMotion = localSettings.reduceMotion || localSettings.batterySaver,
                 language = language,
                 availableHeight = maxHeight,
-                modifier = Modifier.align(Alignment.Center)
+                onOrbClick = handleMicTap,
+                modifier = Modifier
+                    .align(if (messages.size <= 1) Alignment.TopCenter else Alignment.Center)
+                    .padding(top = if (messages.size <= 1) 6.dp else 0.dp)
             )
 
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("home_conversation_list"),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (morningGreeting.isNotBlank()) {
@@ -1749,6 +2043,9 @@ fun HomeVoiceScreen(
                             } catch (_: Exception) {
                             }
                         },
+                        onOpenDeepResearch = { sourcesList ->
+                            viewModel.openDeepResearchPanel(sourcesList)
+                        },
                         onSaveImage = { bmp ->
                             viewModel.saveBitmapToGallery(context, bmp)
                         },
@@ -1774,18 +2071,189 @@ fun HomeVoiceScreen(
                     }
                 }
 
-                // Keep central Sathi AI logo visually unobstructed before scrolling into companion widgets
+                // Keep central 3D orbital Sathi AI logo visually unobstructed directly beneath the clock header
                 if (messages.size <= 1) {
                     item(key = "center_logo_breathing_space") {
-                        Spacer(modifier = Modifier.height(160.dp))
+                        Spacer(modifier = Modifier.height(242.dp))
                     }
                 }
 
-                // Nova-style Scrollable Companion Hub, Quick Actions, Tasks, News & Daily Challenge
+                // Screenshot-inspired Live Weather Glass Card + 3 Quick Feature Cards (Screen, Memories, Language)
+                item(key = "weather_and_quick_cards") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SathiLiveWeatherGlassCard(
+                            weather = liveWeather,
+                            isLoading = weatherLoading,
+                            isOffline = isOffline,
+                            language = language,
+                            onRefresh = { viewModel.refreshLiveWeather() }
+                        )
+                        SathiThreeQuickCardsRow(
+                            language = language,
+                            screenSharing = screenSharing,
+                            onScreenCardClick = {
+                                if (screenSharing) {
+                                    SathiScreenShareService.stopService(context)
+                                } else {
+                                    val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                                    if (mgr != null) {
+                                        MainActivity.suppressNextAutoVirtualWindow()
+                                        screenShareLauncher.launch(mgr.createScreenCaptureIntent())
+                                    } else {
+                                        showMediaSheet = true
+                                    }
+                                }
+                            },
+                            onMemoriesCardClick = onOpenMemory,
+                            onLanguageCardClick = {
+                                val next = if (language == SathiLanguage.BN) SathiLanguage.EN else SathiLanguage.BN
+                                viewModel.updateLanguageAndVoice(next, viewModel.currentVoice())
+                            }
+                        )
+                    }
+                }
+
+                // When idle on Home, tuck Voice/Chat Controls, Quick Questions & Emotion Chips cleanly below the cards
+                if (!showActiveDock) {
+                    item(key = "home_voice_chat_dock") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = neonGlassFill,
+                            border = BorderStroke(1.dp, neonBorder.copy(alpha = 0.48f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_voice_chat_dock")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SathiVoiceOrbBar(
+                                    listening = voiceState.listening,
+                                    speaking = voiceState.speaking,
+                                    liveActive = voiceState.liveSessionActive,
+                                    muted = voiceState.muted,
+                                    thinking = isThinking,
+                                    micConflictDetected = voiceState.micConflictDetected,
+                                    autoVoiceEnabled = localSettings.autoVoiceEnabled,
+                                    mood = activeMood,
+                                    language = language,
+                                    orbStyle = localSettings.orbStyle,
+                                    reduceMotion = localSettings.reduceMotion || localSettings.batterySaver,
+                                    animationStyle = localSettings.animationStyle,
+                                    onOrbClick = handleMicTap,
+                                    onToggleAutoVoice = { viewModel.setAutoVoiceEnabled(!localSettings.autoVoiceEnabled) },
+                                    onInterruptAndSpeak = { viewModel.interruptSpeakingAndListen() },
+                                    onToggleMute = { viewModel.toggleLiveMute() },
+                                    onOpenMedia = { showMediaSheet = true },
+                                    onQuickCamera = {
+                                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                        MainActivity.suppressNextAutoVirtualWindow()
+                                        if (granted) homeCameraLauncher.launch(null)
+                                        else homeCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    },
+                                    onStopLive = { viewModel.stopLiveVoiceSession() }
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = { showMediaSheet = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("attach_media_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = if (language == SathiLanguage.BN) "ছবি বা ভিডিও আপলোড করুন" else "Upload photo or video"
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    OutlinedTextField(
+                                        value = typedInput,
+                                        onValueChange = { typedInput = it },
+                                        placeholder = {
+                                            Text(
+                                                if (language == SathiLanguage.BN) "সাথীকে জিজ্ঞাসা করুন..."
+                                                else "Ask Sathi..."
+                                            )
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(24.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("chat_text_input")
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    FilledIconButton(
+                                        onClick = {
+                                            val toSend = typedInput.trim()
+                                            if (toSend.isNotEmpty()) {
+                                                typedInput = ""
+                                                viewModel.sendUserMessage(toSend, speakReply = true)
+                                            }
+                                        },
+                                        enabled = typedInput.isNotBlank() && !isThinking,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("send_text_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "home_quick_shortcuts_and_mood") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("top_quick_questions_row")
+                            ) {
+                                items(topQuickQuestions) { prompt ->
+                                    AssistChip(
+                                        onClick = { viewModel.sendUserMessage(prompt, speakReply = true) },
+                                        label = { Text(prompt, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = neonGlassFill,
+                                            labelColor = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        border = AssistChipDefaults.assistChipBorder(
+                                            enabled = true,
+                                            borderColor = neonBorder.copy(alpha = 0.45f)
+                                        )
+                                    )
+                                }
+                            }
+
+                            SathiEmojiMoodBar(
+                                selectedEmotion = selectedEmotion,
+                                language = language,
+                                onSelectEmotion = { emotion -> viewModel.selectUserEmotion(emotion) }
+                            )
+                        }
+                    }
+                }
+
+                // Scrollable Companion Hub, Quick Actions, Tasks, News & Daily Challenge
                 item(key = "home_companion_hub") {
                     SathiCompanionHubSection(
                         language = language,
+                        userProfile = profile,
+                        localSettings = localSettings,
                         todayTasks = localSettings.todayTasks,
+                        todayHeadlines = todayHeadlines,
+                        batteryPercent = batteryPercent,
+                        errorBoxEntries = errorBoxEntries,
+                        backgroundSyncBusy = backgroundSyncBusy,
                         dailyStreak = localSettings.dailyStreakCount,
                         persistentNotif = localSettings.persistentNotificationEnabled,
                         onOpenLive = onOpenLive,
@@ -1795,23 +2263,24 @@ fun HomeVoiceScreen(
                         onOpenThemes = onOpenThemes,
                         onToggleNotif = { viewModel.setPersistentNotificationEnabled(!localSettings.persistentNotificationEnabled) },
                         onRunPrompt = { prompt -> viewModel.sendUserMessage(prompt, speakReply = true) },
+                        onOpenDeepResearch = { viewModel.openDeepResearchPanel(todayHeadlines) },
                         onTriggerSos = { viewModel.triggerEmergencySos() },
                         onAddTask = { viewModel.addTodayTask(it) },
                         onToggleTask = { viewModel.toggleTodayTask(it) },
-                        onDeleteTask = { viewModel.deleteTodayTask(it) }
+                        onDeleteTask = { viewModel.deleteTodayTask(it) },
+                        onToggleProfileEnable = { viewModel.setUserProfileEnabled(it) },
+                        onOpenProfileSheet = { showUserProfileSheet = true },
+                        onToggleBackgroundEnable = { viewModel.setBackgroundAssistantEnabled(it) },
+                        onToggleAnimatedBg = { viewModel.setAnimatedBackgroundEnabled(it) },
+                        onRunBackgroundUpdate = { viewModel.runBackgroundUpdateNow(context) },
+                        onScanErrors = { viewModel.runErrorBoxDiagnostics(context) },
+                        onClearErrors = { viewModel.clearErrorBox() },
+                        onDismissError = { viewModel.dismissErrorEntry(it) },
+                        onCopyError = { errTxt -> clipboard.setText(AnnotatedString(errTxt)) }
                     )
                 }
             }
         }
-
-        // Quick Emoji Mood Selector ("ও ইমোশনাল বোঝ" + ইমোজি দিয়ে অনুভূতি জানানো)
-        SathiEmojiMoodBar(
-            selectedEmotion = selectedEmotion,
-            language = language,
-            onSelectEmotion = { emotion -> viewModel.selectUserEmotion(emotion) }
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
 
         // Active Screen Share Control Pill
         AnimatedVisibility(visible = screenSharing || screenReaderActive) {
@@ -1829,7 +2298,7 @@ fun HomeVoiceScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(
-                            Icons.Default.ScreenShare,
+                            Icons.AutoMirrored.Filled.ScreenShare,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.size(18.dp)
@@ -1875,83 +2344,84 @@ fun HomeVoiceScreen(
             }
         }
 
-        // Animated Gemini-Live Style Voice Orb + Auto-Voice Toggle + Thamo Interrupt + Mute/Camera/Stop
-        SathiVoiceOrbBar(
-            listening = voiceState.listening,
-            speaking = voiceState.speaking,
-            liveActive = voiceState.liveSessionActive,
-            muted = voiceState.muted,
-            thinking = isThinking,
-            micConflictDetected = voiceState.micConflictDetected,
-            autoVoiceEnabled = localSettings.autoVoiceEnabled,
-            mood = activeMood,
-            language = language,
-            orbStyle = localSettings.orbStyle,
-            reduceMotion = localSettings.reduceMotion || localSettings.batterySaver,
-            animationStyle = localSettings.animationStyle,
-            onOrbClick = handleMicTap,
-            onToggleAutoVoice = { viewModel.setAutoVoiceEnabled(!localSettings.autoVoiceEnabled) },
-            onInterruptAndSpeak = { viewModel.interruptSpeakingAndListen() },
-            onToggleMute = { viewModel.toggleLiveMute() },
-            onOpenMedia = { showMediaSheet = true },
-            onQuickCamera = {
-                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                MainActivity.suppressNextAutoVirtualWindow()
-                if (granted) homeCameraLauncher.launch(null)
-                else homeCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-            },
-            onStopLive = { viewModel.stopLiveVoiceSession() }
-        )
-
-        // Input Row with + Attachment Icon (Photo & Video) + Text Box + Send
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilledTonalIconButton(
-                onClick = { showMediaSheet = true },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("attach_media_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = if (language == SathiLanguage.BN) "ছবি বা ভিডিও আপলোড করুন" else "Upload photo or video"
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            OutlinedTextField(
-                value = typedInput,
-                onValueChange = { typedInput = it },
-                placeholder = {
-                    Text(
-                        if (language == SathiLanguage.BN) "সাথীকে জিজ্ঞাসা করুন..."
-                        else "Ask Sathi..."
-                    )
+        // Pin Voice Orb + Chat Input at Bottom ONLY during active conversation / live voice / thinking
+        if (showActiveDock) {
+            SathiVoiceOrbBar(
+                listening = voiceState.listening,
+                speaking = voiceState.speaking,
+                liveActive = voiceState.liveSessionActive,
+                muted = voiceState.muted,
+                thinking = isThinking,
+                micConflictDetected = voiceState.micConflictDetected,
+                autoVoiceEnabled = localSettings.autoVoiceEnabled,
+                mood = activeMood,
+                language = language,
+                orbStyle = localSettings.orbStyle,
+                reduceMotion = localSettings.reduceMotion || localSettings.batterySaver,
+                animationStyle = localSettings.animationStyle,
+                onOrbClick = handleMicTap,
+                onToggleAutoVoice = { viewModel.setAutoVoiceEnabled(!localSettings.autoVoiceEnabled) },
+                onInterruptAndSpeak = { viewModel.interruptSpeakingAndListen() },
+                onToggleMute = { viewModel.toggleLiveMute() },
+                onOpenMedia = { showMediaSheet = true },
+                onQuickCamera = {
+                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    MainActivity.suppressNextAutoVirtualWindow()
+                    if (granted) homeCameraLauncher.launch(null)
+                    else homeCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                 },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("chat_text_input")
+                onStopLive = { viewModel.stopLiveVoiceSession() }
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = {
-                    val toSend = typedInput.trim()
-                    if (toSend.isNotEmpty()) {
-                        typedInput = ""
-                        viewModel.sendUserMessage(toSend, speakReply = true)
-                    }
-                },
-                enabled = typedInput.isNotBlank() && !isThinking,
+
+            Row(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("send_text_button")
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message")
+                FilledTonalIconButton(
+                    onClick = { showMediaSheet = true },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("attach_media_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = if (language == SathiLanguage.BN) "ছবি বা ভিডিও আপলোড করুন" else "Upload photo or video"
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedTextField(
+                    value = typedInput,
+                    onValueChange = { typedInput = it },
+                    placeholder = {
+                        Text(
+                            if (language == SathiLanguage.BN) "সাথীকে জিজ্ঞাসা করুন..."
+                            else "Ask Sathi..."
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("chat_text_input")
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                FilledIconButton(
+                    onClick = {
+                        val toSend = typedInput.trim()
+                        if (toSend.isNotEmpty()) {
+                            typedInput = ""
+                            viewModel.sendUserMessage(toSend, speakReply = true)
+                        }
+                    },
+                    enabled = typedInput.isNotBlank() && !isThinking,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("send_text_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message")
+                }
             }
         }
         }
@@ -2463,6 +2933,7 @@ private fun ChatBubbleCard(
     onCopy: () -> Unit,
     onReact: (Int) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenDeepResearch: (List<WebSource>) -> Unit = {},
     onSaveImage: (android.graphics.Bitmap) -> Unit = {},
     onShareImage: (android.graphics.Bitmap) -> Unit = {}
 ) {
@@ -2507,7 +2978,7 @@ private fun ChatBubbleCard(
                             modifier = Modifier.size(32.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.VolumeUp,
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = "Replay voice",
                                 modifier = Modifier.size(18.dp),
                                 tint = MaterialTheme.colorScheme.primary
@@ -2599,12 +3070,35 @@ private fun ChatBubbleCard(
 
                 if (message.sources.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (language == SathiLanguage.BN) "তথ্যসূত্র:" else "Sources:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (language == SathiLanguage.BN) "তথ্যসূত্র:" else "Sources:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        AssistChip(
+                            onClick = { onOpenDeepResearch(message.sources) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(15.dp))
+                            },
+                            label = {
+                                Text(
+                                    text = if (language == SathiLanguage.BN) {
+                                        "ডিপ রিসার্চ (${message.sources.size})"
+                                    } else {
+                                        "Deep Research (${message.sources.size})"
+                                    },
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.testTag("open_deep_research_button")
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     message.sources.forEach { src ->
                         Surface(
@@ -2638,7 +3132,7 @@ private fun ChatBubbleCard(
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
-                                    Icons.Default.OpenInNew,
+                                    Icons.AutoMirrored.Filled.OpenInNew,
                                     contentDescription = "Open source link",
                                     modifier = Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.primary
@@ -2693,7 +3187,7 @@ private fun ChatBubbleCard(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.VolumeUp,
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = "Speak aloud",
                                 modifier = Modifier.size(18.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2710,11 +3204,13 @@ private fun ChatBubbleCard(
 private fun CenterSathiAiLogo(
     isProminent: Boolean,
     isActive: Boolean,
+    reduceMotion: Boolean,
     language: SathiLanguage,
     availableHeight: androidx.compose.ui.unit.Dp = 240.dp,
+    onOrbClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val targetAlpha = if (isProminent) 0.96f else 0.24f
+    val targetAlpha = if (isProminent) 0.99f else 0.16f
     val animatedAlpha by animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = tween(durationMillis = 450),
@@ -2723,7 +3219,7 @@ private fun CenterSathiAiLogo(
     val transition = rememberInfiniteTransition(label = "center_logo_pulse")
     val pulseScale by transition.animateFloat(
         initialValue = 1.0f,
-        targetValue = if (isActive) 1.09f else 1.035f,
+        targetValue = if (isActive) 1.06f else 1.02f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = if (isActive) 950 else 2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -2741,12 +3237,12 @@ private fun CenterSathiAiLogo(
     )
 
     val outerSize = when {
-        availableHeight < 130.dp -> 78.dp
-        availableHeight < 190.dp -> 118.dp
-        else -> 156.dp
+        availableHeight < 150.dp -> 96.dp
+        availableHeight < 210.dp -> 142.dp
+        else -> 184.dp
     }
-    val innerSize = outerSize * 0.74f
-    val showPill = isProminent && availableHeight >= 150.dp
+    val innerSize = outerSize * 0.54f
+    val showSubtitle = isProminent && availableHeight >= 160.dp
 
     Column(
         modifier = modifier
@@ -2759,46 +3255,40 @@ private fun CenterSathiAiLogo(
             modifier = Modifier
                 .size(outerSize)
                 .graphicsLayer {
-                    scaleX = pulseScale
-                    scaleY = pulseScale
+                    val s = if (reduceMotion) 1f else pulseScale
+                    scaleX = s
+                    scaleY = s
                 },
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0x6638BDF8),
-                            Color(0x55A855F7),
-                            Color(0x22FDE047),
-                            Color.Transparent
-                        )
-                    )
-                )
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            Color(0x8838BDF8),
-                            Color(0x88A855F7),
-                            Color(0x88FDE047),
-                            Color(0x8838BDF8)
-                        )
-                    ),
-                    radius = size.minDimension * 0.44f,
-                    style = Stroke(width = if (isActive) 4f else 2.5f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .clickable(enabled = isProminent, onClick = onOrbClick),
+                contentAlignment = Alignment.Center
+            ) {
+                SathiHeroOrbitalSphere(
+                    isActive = isActive,
+                    reduceMotion = reduceMotion,
+                    primaryGlow = MaterialTheme.colorScheme.primary,
+                    secondaryGlow = Color(0xFFFF3B5C),
+                    accentGold = Color(0xFFFDE047),
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
+            // User's preserved Sathi AI character logo framed cleanly inside the luminous 3D sphere
             Surface(
                 modifier = Modifier
                     .size(innerSize)
                     .border(
-                        width = 2.5.dp,
+                        width = 2.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
                                 Color(0xFF38BDF8),
-                                Color(0xFFA855F7),
-                                Color(0xFFFFD54F)
+                                Color(0xFFFFFFFF),
+                                Color(0xFFFF5C7C)
                             )
                         ),
                         shape = CircleShape
@@ -2812,18 +3302,19 @@ private fun CenterSathiAiLogo(
                     contentDescription = if (language == SathiLanguage.BN) "সাথী এআই লোগো" else "Sathi AI Logo",
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(CircleShape),
+                        .clip(CircleShape)
+                        .alpha(0.93f),
                     contentScale = ContentScale.Crop
                 )
             }
 
-            // Continuous animated Mouth / Voice Waveform Arc floating over lower rim even when idle
+            // Continuous animated Mouth / Voice Waveform Arc floating over lower rim
             Canvas(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = outerSize * 0.06f)
-                    .width(innerSize * 0.78f)
-                    .height(22.dp)
+                    .width(innerSize * 0.82f)
+                    .height(20.dp)
                     .testTag("center_idle_mouth_wave")
             ) {
                 val barCount = 9
@@ -2833,7 +3324,7 @@ private fun CenterSathiAiLogo(
                 val minBarHeight = size.height * 0.20f
 
                 drawRoundRect(
-                    color = Color(0xAA04142B),
+                    color = Color(0xBB030C1B),
                     topLeft = Offset.Zero,
                     size = size,
                     cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
@@ -2848,7 +3339,7 @@ private fun CenterSathiAiLogo(
                     val y = (size.height - h) / 2f
                     val barColor = when {
                         i % 3 == 0 -> Color(0xFF38BDF8)
-                        i % 3 == 1 -> Color(0xFFC084FC)
+                        i % 3 == 1 -> Color(0xFFFF6B8B)
                         else -> Color(0xFFFDE047)
                     }
                     drawRoundRect(
@@ -2861,38 +3352,273 @@ private fun CenterSathiAiLogo(
             }
         }
 
-        if (showPill) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-                shape = RoundedCornerShape(50),
-                border = BorderStroke(
-                    width = 1.dp,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0xFF38BDF8),
-                            Color(0xFFA855F7),
-                            Color(0xFFFFD54F)
-                        )
-                    )
-                )
+        if (showSubtitle) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "SATHI AI",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.8.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (language == SathiLanguage.BN) "আপনার ব্যক্তিগত সহকারী" else "YOUR PERSONAL ASSISTANT",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.0.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = if (language == SathiLanguage.BN) {
+                    "কথা বলুন • ট্যাপ করলেই শুনবে"
+                } else {
+                    "Speak now • Tap orb to talk"
+                },
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SathiLiveWeatherGlassCard(
+    weather: LiveWeatherInfo?,
+    isLoading: Boolean,
+    isOffline: Boolean,
+    language: SathiLanguage,
+    onRefresh: () -> Unit
+) {
+    val neonBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
+    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f)
+    val weatherIcon = when (weather?.weatherCode) {
+        0 -> Icons.Default.WbSunny
+        1, 2, 3, 45, 48 -> Icons.Default.WbCloudy
+        51, 53, 55, 61, 63, 65, 80, 81, 82 -> Icons.Default.WaterDrop
+        95, 96, 99 -> Icons.Default.Thunderstorm
+        71, 73, 75 -> Icons.Default.AcUnit
+        else -> Icons.Default.WbSunny
+    }
+
+    Card(
+        onClick = onRefresh,
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        border = BorderStroke(1.2.dp, neonBorder),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("live_weather_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Text(
+                text = if (weather != null) "${weather.tempCelsius.toInt()}°C" else "--°C",
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.primary
+                Text(
+                    text = if (weather != null) {
+                        val cond = if (language == SathiLanguage.BN) weather.conditionBn else weather.conditionEn
+                        "$cond • ${weather.cityDisplay}"
+                    } else if (isLoading) {
+                        if (language == SathiLanguage.BN) "লাইভ আবহাওয়া লোড হচ্ছে..." else "Fetching live weather..."
+                    } else if (isOffline) {
+                        if (language == SathiLanguage.BN) "অফলাইন • আবহাওয়া আপডেটে ট্যাপ করুন" else "Offline • Tap to refresh weather"
+                    } else {
+                        if (language == SathiLanguage.BN) "লাইভ আবহাওয়া জানতে ট্যাপ করুন" else "Tap to load live weather"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (weather != null) {
+                        val feels = weather.feelsLikeCelsius.toInt()
+                        val hi = weather.tempMaxCelsius?.toInt()?.let { " • H $it°" }.orEmpty()
+                        val lo = weather.tempMinCelsius?.toInt()?.let { " L $it°" }.orEmpty()
+                        if (language == SathiLanguage.BN) {
+                            "অনুভূত $feels°$hi$lo • আর্দ্রতা ${weather.humidityPercent}%"
+                        } else {
+                            "Feels $feels°$hi$lo • ${weather.humidityPercent}% humidity"
+                        }
+                    } else {
+                        if (language == SathiLanguage.BN) "ঢাকা, বাংলাদেশ • Open-Meteo লাইভ" else "Dhaka, Bangladesh • Open-Meteo Live"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Icon(
+                    imageVector = weatherIcon,
+                    contentDescription = "Weather status",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SathiThreeQuickCardsRow(
+    language: SathiLanguage,
+    screenSharing: Boolean,
+    onScreenCardClick: () -> Unit,
+    onMemoriesCardClick: () -> Unit,
+    onLanguageCardClick: () -> Unit
+) {
+    val neonBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("quick_feature_cards_row"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            onClick = onScreenCardClick,
+            shape = RoundedCornerShape(16.dp),
+            color = cardBg,
+            border = BorderStroke(1.dp, if (screenSharing) MaterialTheme.colorScheme.tertiary else neonBorder),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 60.dp)
+                .testTag("screen_quick_card")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (screenSharing) Icons.AutoMirrored.Filled.StopScreenShare else Icons.AutoMirrored.Filled.ScreenShare,
+                    contentDescription = "Screen share",
+                    tint = if (screenSharing) MaterialTheme.colorScheme.error else Color(0xFF34D399),
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = if (language == SathiLanguage.BN) "স্ক্রিন" else "Screen",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                     Text(
-                        text = "Sathi AI",
+                        text = if (screenSharing) {
+                            if (language == SathiLanguage.BN) "চালু আছে" else "Sharing"
+                        } else {
+                            if (language == SathiLanguage.BN) "শেয়ার" else "Share screen"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Surface(
+            onClick = onMemoriesCardClick,
+            shape = RoundedCornerShape(16.dp),
+            color = cardBg,
+            border = BorderStroke(1.dp, neonBorder),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 60.dp)
+                .testTag("memories_quick_card")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Psychology,
+                    contentDescription = "Memories",
+                    tint = Color(0xFF2DD4BF),
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = if (language == SathiLanguage.BN) "স্মৃতি" else "Memories",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (language == SathiLanguage.BN) "রিকল কোর" else "Recall Core",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Surface(
+            onClick = onLanguageCardClick,
+            shape = RoundedCornerShape(16.dp),
+            color = cardBg,
+            border = BorderStroke(1.dp, neonBorder),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 60.dp)
+                .testTag("language_quick_card")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Public,
+                    contentDescription = "Language",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = if (language == SathiLanguage.BN) "ভাষা" else "Language",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (language == SathiLanguage.BN) "বাংলা • EN" else "English • অটো",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -2903,7 +3629,13 @@ private fun CenterSathiAiLogo(
 @Composable
 private fun SathiCompanionHubSection(
     language: SathiLanguage,
+    userProfile: UserProfile?,
+    localSettings: LocalSettingsState,
     todayTasks: List<SathiTaskItem>,
+    todayHeadlines: List<WebSource>,
+    batteryPercent: Int?,
+    errorBoxEntries: List<SathiErrorEntry>,
+    backgroundSyncBusy: Boolean,
     dailyStreak: Int,
     persistentNotif: Boolean,
     onOpenLive: () -> Unit,
@@ -2913,12 +3645,23 @@ private fun SathiCompanionHubSection(
     onOpenThemes: () -> Unit,
     onToggleNotif: () -> Unit,
     onRunPrompt: (String) -> Unit,
+    onOpenDeepResearch: () -> Unit,
     onTriggerSos: () -> Unit,
     onAddTask: (String) -> Unit,
     onToggleTask: (String) -> Unit,
-    onDeleteTask: (String) -> Unit
+    onDeleteTask: (String) -> Unit,
+    onToggleProfileEnable: (Boolean) -> Unit,
+    onOpenProfileSheet: () -> Unit,
+    onToggleBackgroundEnable: (Boolean) -> Unit,
+    onToggleAnimatedBg: (Boolean) -> Unit,
+    onRunBackgroundUpdate: () -> Unit,
+    onScanErrors: () -> Unit,
+    onClearErrors: () -> Unit,
+    onDismissError: (String) -> Unit,
+    onCopyError: (String) -> Unit
 ) {
     var taskInput by remember { mutableStateOf("") }
+    val pendingTasksCount = todayTasks.count { !it.completed }
 
     Column(
         modifier = Modifier
@@ -2926,7 +3669,7 @@ private fun SathiCompanionHubSection(
             .padding(top = 6.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Nova-style Interactive Hub Card with curved glowing paths linking Chat / Memory / History / Settings
+        // 1. Interactive Companion Hub Card
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f)),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
@@ -2948,9 +3691,9 @@ private fun SathiCompanionHubSection(
                     val midX = size.width / 2f
                     val path = Path().apply {
                         moveTo(midX, 0f)
-                        quadraticBezierTo(size.width * 0.25f, size.height * 0.45f, size.width * 0.14f, size.height * 0.72f)
+                        quadraticTo(size.width * 0.25f, size.height * 0.45f, size.width * 0.14f, size.height * 0.72f)
                         moveTo(midX, 0f)
-                        quadraticBezierTo(size.width * 0.75f, size.height * 0.45f, size.width * 0.86f, size.height * 0.72f)
+                        quadraticTo(size.width * 0.75f, size.height * 0.45f, size.width * 0.86f, size.height * 0.72f)
                     }
                     drawPath(path, color = glowLineColor, style = Stroke(width = 3f))
                 }
@@ -2961,11 +3704,43 @@ private fun SathiCompanionHubSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (language == SathiLanguage.BN) "সাথী কম্প্যানিয়ন হাব" else "Sathi Companion Hub",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (language == SathiLanguage.BN) "সাথী কম্প্যানিয়ন হাব" else "Sathi Companion Hub",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (batteryPercent != null) {
+                                    val isLowBat = batteryPercent <= 30
+                                    Surface(
+                                        color = if (isLowBat) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.testTag("hub_battery_badge")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.BatteryStd,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(12.dp),
+                                                tint = if (isLowBat) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = "$batteryPercent%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isLowBat) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Text(
                                 text = if (language == SathiLanguage.BN) {
                                     "স্ট্রিক 🔥 $dailyStreak দিন • কথা বলতে অরবে ট্যাপ করুন"
@@ -3055,6 +3830,14 @@ private fun SathiCompanionHubSection(
                 }
                 item {
                     AssistChip(
+                        onClick = { onRunPrompt(if (language == SathiLanguage.BN) "আমার মর্নিং ব্রিফিং রেডি করো" else "Prepare my morning briefing") },
+                        leadingIcon = { Icon(Icons.Default.WbSunny, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(if (language == SathiLanguage.BN) "মর্নিং ব্রিফিং" else "Morning Briefing") },
+                        modifier = Modifier.testTag("quick_action_morning_briefing")
+                    )
+                }
+                item {
+                    AssistChip(
                         onClick = { onRunPrompt(if (language == SathiLanguage.BN) "সকাল ৭টায় অ্যালার্ম দাও" else "Set alarm for 7:00") },
                         leadingIcon = { Icon(Icons.Default.Alarm, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(if (language == SathiLanguage.BN) "অ্যালার্ম" else "Set Alarm") }
@@ -3099,7 +3882,7 @@ private fun SathiCompanionHubSection(
             }
         }
 
-        // 3. Today Tasks Card
+        // 3. Today Tasks Card with live remaining count
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
@@ -3112,14 +3895,37 @@ private fun SathiCompanionHubSection(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.TaskAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (language == SathiLanguage.BN) "আজকের কাজ (Today Tasks)" else "Today Tasks",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.TaskAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (language == SathiLanguage.BN) "আজকের কাজ (Today Tasks)" else "Today Tasks",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Surface(
+                        color = if (pendingTasksCount > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("today_tasks_pending_badge")
+                    ) {
+                        Text(
+                            text = if (pendingTasksCount > 0) {
+                                if (language == SathiLanguage.BN) "$pendingTasksCount বাকি 🔥" else "$pendingTasksCount left 🔥"
+                            } else {
+                                if (language == SathiLanguage.BN) "সব সম্পন্ন ✓" else "All clear ✓"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (pendingTasksCount > 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3184,13 +3990,19 @@ private fun SathiCompanionHubSection(
             }
         }
 
-        // 4. আজকের খবর (Today's News) & Daily Challenge Row
+        // 4. Today's Headlines (Deep Research) & Daily Challenge Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Card(
-                onClick = { onRunPrompt(if (language == SathiLanguage.BN) "আজকের খবর বলো" else "Tell me today's news") },
+                onClick = {
+                    if (todayHeadlines.isNotEmpty()) {
+                        onOpenDeepResearch()
+                    } else {
+                        onRunPrompt(if (language == SathiLanguage.BN) "আমাকে কিছু টপ নিউজ দাও" else "Give me today's top news")
+                    }
+                },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
@@ -3201,21 +4013,62 @@ private fun SathiCompanionHubSection(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Newspaper, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Newspaper, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (language == SathiLanguage.BN) "আজকের শিরোনাম" else "Today Headlines",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (todayHeadlines.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    onRunPrompt(if (language == SathiLanguage.BN) "আমাকে কিছু টপ নিউজ দাও" else "Give me today's top news")
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = "Refresh Headlines",
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    if (todayHeadlines.isNotEmpty()) {
+                        todayHeadlines.take(2).forEach { headline ->
+                            Text(
+                                text = "• ${headline.title}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
-                            text = if (language == SathiLanguage.BN) "আজকের খবর" else "Today's News",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                            text = if (language == SathiLanguage.BN) "ডিপ রিসার্চ প্যানেল খুলুন →" else "Open Deep Research →",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Text(
+                            text = if (language == SathiLanguage.BN) "বাংলাদেশ ও বিশ্বের তাজা সংবাদ শুনতে ট্যাপ করুন" else "Tap for live news headlines",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
                         )
                     }
-                    Text(
-                        text = if (language == SathiLanguage.BN) "বাংলাদেশ ও বিশ্বের তাজা সংবাদ শুনতে ট্যাপ করুন" else "Tap for live news headlines",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
-                    )
                 }
             }
 
@@ -3251,6 +4104,664 @@ private fun SathiCompanionHubSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2
                     )
+                }
+            }
+        }
+
+        // 5. User Profile with Enable Button + Background Update Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("user_profile_hub_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onOpenProfileSheet() }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = "User Profile",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = if (language == SathiLanguage.BN) "ইউজার প্রোফাইল" else "User Profile",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val displayTitle = "${userProfile?.userName?.ifBlank { "বাইজিদ" } ?: "বাইজিদ"} (${localSettings.userTitle})"
+                            Text(
+                                text = if (localSettings.userBio.isNotBlank()) {
+                                    "$displayTitle • ${localSettings.userBio}"
+                                } else {
+                                    displayTitle
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { onToggleProfileEnable(!localSettings.userProfileEnabled) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("user_profile_enable_button")
+                    ) {
+                        Text(
+                            text = if (localSettings.userProfileEnabled) {
+                                if (language == SathiLanguage.BN) "এনাবল ✓" else "Enabled ✓"
+                            } else {
+                                if (language == SathiLanguage.BN) "এনাবল" else "Enable"
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                // Background Assistant & Live Background Update controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudSync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = if (language == SathiLanguage.BN) "ব্যাকগ্রাউন্ড আপডেট ও অটো-রান" else "Background Update & Auto-Run",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (localSettings.backgroundAssistantEnabled) {
+                                    if (language == SathiLanguage.BN) "চালু আছে • ভার্চুয়াল বাবল ও সিঙ্ক সক্রিয়" else "Active • Virtual orb & live sync ready"
+                                } else {
+                                    if (language == SathiLanguage.BN) "বন্ধ রয়েছে" else "Paused"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = localSettings.backgroundAssistantEnabled,
+                        onCheckedChange = onToggleBackgroundEnable,
+                        modifier = Modifier.testTag("background_update_enable_button")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = localSettings.animatedBackgroundEnabled,
+                        onClick = { onToggleAnimatedBg(!localSettings.animatedBackgroundEnabled) },
+                        leadingIcon = {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                        },
+                        label = {
+                            Text(if (language == SathiLanguage.BN) "অ্যানিমেটেড ব্যাকগ্রাউন্ড" else "Animated BG")
+                        },
+                        modifier = Modifier.testTag("animated_background_switch")
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = onRunBackgroundUpdate,
+                        enabled = !backgroundSyncBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("background_sync_now_button")
+                    ) {
+                        if (backgroundSyncBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (language == SathiLanguage.BN) "আপডেট" else "Update")
+                    }
+                    TextButton(
+                        onClick = onOpenProfileSheet,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("open_user_profile_sheet_button")
+                    ) {
+                        Text(if (language == SathiLanguage.BN) "এডিট" else "Edit")
+                    }
+                }
+            }
+        }
+
+        // 6. Dedicated Error Box Card (Always accessible alongside Profile & Background)
+        val hasErrors = errorBoxEntries.isNotEmpty()
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = if (hasErrors) {
+                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f)
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+                }
+            ),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (hasErrors) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sathi_error_box")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (hasErrors) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
+                            contentDescription = "Error Box",
+                            tint = if (hasErrors) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (language == SathiLanguage.BN) {
+                                if (hasErrors) "এরর বক্স (${errorBoxEntries.size})" else "এরর বক্স (Error Box)"
+                            } else {
+                                if (hasErrors) "Error Box (${errorBoxEntries.size})" else "Error Box"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (hasErrors) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(
+                            onClick = onScanErrors,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .testTag("error_box_scan_button")
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "চেক করুন" else "Scan")
+                        }
+                        if (hasErrors) {
+                            TextButton(
+                                onClick = onClearErrors,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .testTag("error_box_clear_button")
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear")
+                            }
+                        }
+                    }
+                }
+
+                if (!hasErrors) {
+                    Text(
+                        text = if (language == SathiLanguage.BN) {
+                            "কোনো ত্রুটি নেই — সব সিস্টেম স্বাভাবিকভাবে চলছে ✓"
+                        } else {
+                            "No errors detected — all systems operating smoothly ✓"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    errorBoxEntries.take(3).forEach { entry ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${entry.title} • ${entry.source}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    Text(
+                                        text = entry.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (entry.actionHint.isNotBlank()) {
+                                        Text(
+                                            text = entry.actionHint,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onCopyError("${entry.title}: ${entry.message}") },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(
+                                    onClick = { onDismissError(entry.id) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UserProfileAndBackgroundSheet(
+    profile: UserProfile?,
+    localSettings: LocalSettingsState,
+    language: SathiLanguage,
+    batteryPercent: Int?,
+    errorBoxEntries: List<SathiErrorEntry>,
+    backgroundSyncBusy: Boolean,
+    onToggleProfileEnable: (Boolean) -> Unit,
+    onSaveProfile: (String, String, String) -> Unit,
+    onToggleBackgroundEnable: (Boolean) -> Unit,
+    onToggleAnimatedBg: (Boolean) -> Unit,
+    onRunBackgroundUpdate: () -> Unit,
+    onScanErrors: () -> Unit,
+    onClearErrors: () -> Unit,
+    onDismissError: (String) -> Unit,
+    onCopyError: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var editName by remember(profile?.userName) { mutableStateOf(profile?.userName.orEmpty()) }
+    var editTitle by remember(localSettings.userTitle) { mutableStateOf(localSettings.userTitle) }
+    var editBio by remember(localSettings.userBio) { mutableStateOf(localSettings.userBio) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("user_profile_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text(
+                            text = if (language == SathiLanguage.BN) "ইউজার প্রোফাইল ও ব্যাকগ্রাউন্ড" else "User Profile & Background",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${profile?.email?.ifBlank { "Sathi User" } ?: "Sathi User"}${if (batteryPercent != null) " • 🔋 $batteryPercent%" else ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Button(
+                    onClick = { onToggleProfileEnable(!localSettings.userProfileEnabled) },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("sheet_profile_enable_button")
+                ) {
+                    Text(
+                        if (localSettings.userProfileEnabled) {
+                            if (language == SathiLanguage.BN) "এনাবল ✓" else "Enabled ✓"
+                        } else {
+                            if (language == SathiLanguage.BN) "এনাবল করুন" else "Enable"
+                        }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = editName,
+                onValueChange = { editName = it },
+                label = { Text(if (language == SathiLanguage.BN) "আপনার নাম" else "Your Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = editTitle,
+                onValueChange = { editTitle = it },
+                label = { Text(if (language == SathiLanguage.BN) "ডাকনাম / উপাধি (যেমন: বস)" else "Preferred Title (e.g. Boss)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = editBio,
+                onValueChange = { editBio = it },
+                label = { Text(if (language == SathiLanguage.BN) "আপনার কাজ / পরিচিতি" else "Bio / Role") },
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = { onSaveProfile(editName, editTitle, editBio) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("save_user_profile_button")
+            ) {
+                Text(if (language == SathiLanguage.BN) "প্রোফাইল সংরক্ষণ করুন" else "Save Profile")
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (language == SathiLanguage.BN) "ব্যাকগ্রাউন্ড অ্যাসিস্ট্যান্ট এনাবল" else "Enable Background Assistant",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (language == SathiLanguage.BN) "ব্যাকগ্রাউন্ডে ভার্চুয়াল বাবল ও অটো সিঙ্ক চালু রাখুন" else "Keep virtual orb and live background sync active",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = localSettings.backgroundAssistantEnabled,
+                    onCheckedChange = onToggleBackgroundEnable
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (language == SathiLanguage.BN) "অ্যানিমেটেড কসমিক ব্যাকগ্রাউন্ড" else "Animated Cosmic Background",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (language == SathiLanguage.BN) "অ্যাপের পেছনে আধুনিক অরোরা ও তারার আবহ" else "Ambient aurora glow and starfield behind UI",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = localSettings.animatedBackgroundEnabled,
+                    onCheckedChange = onToggleAnimatedBg
+                )
+            }
+
+            OutlinedButton(
+                onClick = onRunBackgroundUpdate,
+                enabled = !backgroundSyncBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+            ) {
+                Icon(Icons.Default.CloudSync, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(if (language == SathiLanguage.BN) "ব্যাকগ্রাউন্ড এখনই আপডেট করুন" else "Run Background Update Now")
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (language == SathiLanguage.BN) "এরর বক্স (${errorBoxEntries.size})" else "Error Box (${errorBoxEntries.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (errorBoxEntries.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = onScanErrors) {
+                        Text(if (language == SathiLanguage.BN) "সিস্টেম চেক" else "Scan")
+                    }
+                    if (errorBoxEntries.isNotEmpty()) {
+                        TextButton(onClick = onClearErrors) {
+                            Text(if (language == SathiLanguage.BN) "সব মুছুন" else "Clear")
+                        }
+                    }
+                }
+            }
+            if (errorBoxEntries.isEmpty()) {
+                Text(
+                    text = if (language == SathiLanguage.BN) "কোনো এরর নেই ✓" else "No errors ✓",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                errorBoxEntries.take(5).forEach { entry ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(entry.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                                Text(entry.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                            IconButton(onClick = { onCopyError("${entry.title}: ${entry.message}") }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(onClick = { onDismissError(entry.id) }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeepResearchResultsSheet(
+    sources: List<WebSource>,
+    language: SathiLanguage,
+    onOpenUrl: (String) -> Unit,
+    onAskMore: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("deep_research_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column {
+                        Text(
+                            text = if (language == SathiLanguage.BN) "Deep Research ফলাফল" else "Deep Research Results",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (language == SathiLanguage.BN) {
+                                "লাইভ সার্চ থেকে ${sources.size}টি বিশ্বস্ত উৎস"
+                            } else {
+                                "${sources.size} verified live sources"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("close_deep_research_button")
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close Deep Research")
+                }
+            }
+
+            HorizontalDivider()
+
+            sources.forEach { src ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = src.url.isNotBlank()) { onOpenUrl(src.url) }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = src.title.ifBlank { src.url },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (src.snippet.isNotBlank()) {
+                            Text(
+                                text = src.snippet,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (src.url.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = src.url,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF10B981),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "Open link",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color(0xFF10B981)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = { onAskMore(src.title.ifBlank { src.url }) },
+                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                            ) {
+                                Text(
+                                    text = if (language == SathiLanguage.BN) "সাথীকে বিস্তারিত জিজ্ঞাসা করো" else "Ask Sathi more",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

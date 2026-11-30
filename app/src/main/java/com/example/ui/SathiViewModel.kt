@@ -1,12 +1,15 @@
 package com.example.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.comm.IncomingCommRecord
 import com.example.comm.IncomingCommunicationManager
 import com.example.overlay.SathiFloatingService
@@ -39,11 +42,13 @@ import com.example.model.AppConfig
 import com.example.model.ChatMessage
 import com.example.model.ChatSession
 import com.example.model.CodeType
+import com.example.model.LiveWeatherInfo
 import com.example.model.MemoryCategory
 import com.example.model.PendingConfirmation
 import com.example.model.PhoneActionType
 import com.example.model.PlanTier
 import com.example.model.PremiumCode
+import com.example.model.SathiErrorEntry
 import com.example.model.SathiLanguage
 import com.example.model.SathiMood
 import com.example.model.SathiTaskItem
@@ -201,6 +206,27 @@ class SathiViewModel(
     private val _generatedImagePreview = MutableStateFlow<GeneratedImageOutcome?>(null)
     val generatedImagePreview: StateFlow<GeneratedImageOutcome?> = _generatedImagePreview.asStateFlow()
 
+    private val _todayHeadlines = MutableStateFlow<List<WebSource>>(emptyList())
+    val todayHeadlines: StateFlow<List<WebSource>> = _todayHeadlines.asStateFlow()
+
+    private val _deepResearchSheetSources = MutableStateFlow<List<WebSource>?>(null)
+    val deepResearchSheetSources: StateFlow<List<WebSource>?> = _deepResearchSheetSources.asStateFlow()
+
+    private val _batteryPercent = MutableStateFlow<Int?>(null)
+    val batteryPercent: StateFlow<Int?> = _batteryPercent.asStateFlow()
+
+    private val _errorBoxEntries = MutableStateFlow<List<SathiErrorEntry>>(emptyList())
+    val errorBoxEntries: StateFlow<List<SathiErrorEntry>> = _errorBoxEntries.asStateFlow()
+
+    private val _backgroundSyncBusy = MutableStateFlow(false)
+    val backgroundSyncBusy: StateFlow<Boolean> = _backgroundSyncBusy.asStateFlow()
+
+    private val _liveWeather = MutableStateFlow<LiveWeatherInfo?>(null)
+    val liveWeather: StateFlow<LiveWeatherInfo?> = _liveWeather.asStateFlow()
+
+    private val _weatherLoading = MutableStateFlow(false)
+    val weatherLoading: StateFlow<Boolean> = _weatherLoading.asStateFlow()
+
     val incomingSummaries: StateFlow<List<IncomingCommRecord>> = IncomingCommunicationManager.summaries
     val latestIncomingBriefing: StateFlow<IncomingCommRecord?> = IncomingCommunicationManager.latestVoiceBriefing
     val multimediaMonitorState = SathiScreenReaderService.multimediaState
@@ -263,6 +289,35 @@ class SathiViewModel(
                     }
                 }
             }
+            launch {
+                _bannerState.collect { st ->
+                    if (st is UiBannerState.Error && st.message.isNotBlank()) {
+                        pushErrorEntry(
+                            title = if (currentLanguage() == SathiLanguage.BN) "সিস্টেম / অ্যাকশন ত্রুটি" else "System / Action Error",
+                            message = st.message,
+                            source = "App"
+                        )
+                    }
+                }
+            }
+            launch {
+                var lastSpeechErr: String? = null
+                voiceController.state.collect { vs ->
+                    val err = vs.speechErrorMessage?.trim()
+                    if (!err.isNullOrBlank() && err != lastSpeechErr) {
+                        lastSpeechErr = err
+                        pushErrorEntry(
+                            title = if (currentLanguage() == SathiLanguage.BN) "ভয়েস / মাইক ত্রুটি" else "Voice / Mic Error",
+                            message = err,
+                            source = "Voice"
+                        )
+                    } else if (err.isNullOrBlank()) {
+                        lastSpeechErr = null
+                    }
+                }
+            }
+            refreshBatteryPercent()
+            launch { refreshLiveWeather() }
             repository.ensureUserProfile(currentUserId, displayName, userEmail)
             preferences.bumpDailyStreakIfNewDay()
             _isOwnerAdmin.value = repository.isUserAdminDocPresent()
@@ -381,6 +436,39 @@ class SathiViewModel(
 
     fun clearIncomingSummaries() {
         IncomingCommunicationManager.clearSummaries()
+    }
+
+    fun openDeepResearchPanel(sources: List<WebSource>) {
+        if (sources.isNotEmpty()) {
+            _deepResearchSheetSources.value = sources
+        }
+    }
+
+    fun dismissDeepResearchPanel() {
+        _deepResearchSheetSources.value = null
+    }
+
+    private fun refreshBatteryPercent(): Int? {
+        val pct = DeviceActionExecutor.getDeviceBatteryPercent(appContext)
+        _batteryPercent.value = pct
+        return pct
+    }
+
+    fun refreshLiveWeather(cityQuery: String = "Dhaka") {
+        if (_weatherLoading.value) return
+        viewModelScope.launch {
+            if (!networkMonitor.isOnline()) return@launch
+            _weatherLoading.value = true
+            try {
+                val info = webSearchService.fetchCurrentWeatherSnapshot(cityQuery)
+                if (info != null) {
+                    _liveWeather.value = info
+                }
+            } catch (_: Exception) {
+            } finally {
+                _weatherLoading.value = false
+            }
+        }
     }
 
     fun saveCustomSystemPrompt(prompt: String) {
@@ -941,6 +1029,7 @@ class SathiViewModel(
                 val allowMemory = (profile?.hasPremiumAccess() == true) || globalConfig.value.longTermMemoryForFree
                 val recentHistory = _messages.value.dropLast(1).takeLast(8).map { it.isUser to it.text }
                 val activeEmotion = _selectedUserEmotion.value
+                val liveBattery = refreshBatteryPercent()
 
                 val initialResult = aiService.generateCompanionReply(
                     userMessage = enrichedMessage,
@@ -952,7 +1041,11 @@ class SathiViewModel(
                     allowLongTermMemory = allowMemory,
                     apiKey = settings.customGeminiApiKey,
                     userEmotion = activeEmotion,
-                    customSystemPrompt = settings.customSystemPrompt
+                    customSystemPrompt = settings.customSystemPrompt,
+                    batteryPercent = liveBattery,
+                    userProfileEnabled = settings.userProfileEnabled,
+                    userTitle = settings.userTitle,
+                    userBio = settings.userBio
                 )
 
                 val turn = initialResult.getOrElse { err ->
@@ -976,7 +1069,11 @@ class SathiViewModel(
                             allowLongTermMemory = allowMemory,
                             apiKey = settings.customGeminiApiKey,
                             userEmotion = activeEmotion,
-                            customSystemPrompt = settings.customSystemPrompt
+                            customSystemPrompt = settings.customSystemPrompt,
+                            batteryPercent = liveBattery,
+                            userProfileEnabled = settings.userProfileEnabled,
+                            userTitle = settings.userTitle,
+                            userBio = settings.userBio
                         ).getOrElse { turn }
                         handleTurnOutput(groundedResult, sources, isOffline = false, speakReply = speakReply, lang = lang, voice = voice, sessionId = sid, rawUserText = text)
                     } else {
@@ -1023,13 +1120,111 @@ class SathiViewModel(
             )
         }
 
+        // Populate live Today Headlines & auto-open Deep Research panel for news/research queries
+        if (sources.isNotEmpty()) {
+            _todayHeadlines.value = (sources + _todayHeadlines.value)
+                .distinctBy { it.url.ifBlank { it.title } }
+                .take(8)
+            val rawLower = rawUserText.lowercase()
+            val isNewsOrResearch = rawLower.contains("নিউজ") || rawLower.contains("খবর") ||
+                rawLower.contains("news") || rawLower.contains("শিরোনাম") ||
+                rawLower.contains("headline") || rawLower.contains("রিসার্চ") ||
+                rawLower.contains("research") || rawLower.contains("টপ ")
+            if (isNewsOrResearch) {
+                _deepResearchSheetSources.value = sources
+            }
+        }
+
         // Execute phone action if requested
         var actionLabel: String? = null
         var generatedThumbnail: Bitmap? = null
         var generatedBadge: String? = null
         var finalReplyText = turn.replyText
 
-        if (turn.actionType == PhoneActionType.GENERATE_IMAGE) {
+        if (turn.actionType == PhoneActionType.ADD_TASKS) {
+            val taskTitles = turn.actionParam
+                .split("\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+            if (taskTitles.isNotEmpty()) {
+                val newItems = taskTitles.map { title ->
+                    SathiTaskItem(
+                        id = UUID.randomUUID().toString(),
+                        title = title,
+                        completed = false
+                    )
+                }
+                val updated = newItems + localSettings.value.todayTasks
+                preferences.saveTodayTasks(updated)
+                if (localSettings.value.autoBackupEnabled) {
+                    preferences.recordBackupTimestamp()
+                }
+                actionLabel = if (lang == SathiLanguage.BN) {
+                    "Today Tasks: ${newItems.size}টি নতুন কাজ সেট হয়েছে"
+                } else {
+                    "Today Tasks: ${newItems.size} task(s) added"
+                }
+            }
+        } else if (turn.actionType == PhoneActionType.MORNING_BRIEFING) {
+            val nowTime = SathiAiService.formatCurrentTimeAndDate(lang)
+            val batPct = _batteryPercent.value ?: refreshBatteryPercent()
+            val pendingTasks = localSettings.value.todayTasks.filter { !it.completed }
+            if (_todayHeadlines.value.isEmpty() && networkMonitor.isOnline()) {
+                val query = if (lang == SathiLanguage.BN) "আজকের বাংলাদেশ ও বিশ্বের টপ নিউজ" else "today top news headlines"
+                val fetched = runCatching { webSearchService.searchWeb(query, lang) }.getOrDefault(emptyList())
+                if (fetched.isNotEmpty()) {
+                    _todayHeadlines.value = fetched.take(8)
+                }
+            }
+            val headlines = _todayHeadlines.value.take(3)
+            finalReplyText = buildString {
+                if (lang == SathiLanguage.BN) {
+                    append("শুভ সকাল বস! আপনার মর্নিং ব্রিফিং তৈরি:\n")
+                    append("• সময়: $nowTime\n")
+                    if (batPct != null) {
+                        val lowWarn = if (batPct <= 30) " (চার্জ কম, চার্জে লাগাবেন)" else ""
+                        append("• ফোনের ব্যাটারি: $batPct%$lowWarn\n")
+                    }
+                    if (pendingTasks.isNotEmpty()) {
+                        append("• আজকের বাকি কাজ (${pendingTasks.size}টি):\n")
+                        pendingTasks.take(4).forEachIndexed { i, t ->
+                            append("   ${i + 1}. ${t.title}\n")
+                        }
+                    } else {
+                        append("• আজকের কাজ: আপাতত কোনো পেন্ডিং টাস্ক নেই—নতুন টাস্ক সেট করতে বলুন!\n")
+                    }
+                    if (headlines.isNotEmpty()) {
+                        append("• তাজা শিরোনাম:\n")
+                        headlines.forEach { src ->
+                            append("   — ${src.title}\n")
+                        }
+                    }
+                } else {
+                    append("Good morning Boss! Here is your briefing:\n")
+                    append("• Time: $nowTime\n")
+                    if (batPct != null) {
+                        val lowWarn = if (batPct <= 30) " (low — plug in soon)" else ""
+                        append("• Battery: $batPct%$lowWarn\n")
+                    }
+                    if (pendingTasks.isNotEmpty()) {
+                        append("• Pending Tasks (${pendingTasks.size}):\n")
+                        pendingTasks.take(4).forEachIndexed { i, t ->
+                            append("   ${i + 1}. ${t.title}\n")
+                        }
+                    } else {
+                        append("• Tasks: No pending tasks yet today.\n")
+                    }
+                    if (headlines.isNotEmpty()) {
+                        append("• Top Headlines:\n")
+                        headlines.forEach { src ->
+                            append("   — ${src.title}\n")
+                        }
+                    }
+                }
+            }.trim()
+            _morningGreeting.value = finalReplyText
+            actionLabel = if (lang == SathiLanguage.BN) "মর্নিং ব্রিফিং প্রস্তুত" else "Morning Briefing Ready"
+        } else if (turn.actionType == PhoneActionType.GENERATE_IMAGE) {
             val outcome = imageGenRepository.generateImage(
                 prompt = turn.actionParam.ifBlank { "Artwork" },
                 language = lang
@@ -1053,6 +1248,14 @@ class SathiViewModel(
                         contacts = localSettings.value.sosContacts,
                         helpMessage = localSettings.value.sosHelpMessage,
                         includeLocationHint = localSettings.value.sosIncludeLocation,
+                        language = lang
+                    )
+                }
+                autoExec && turn.actionType == PhoneActionType.WHATSAPP_CALL &&
+                    turn.recipientParam.isNotBlank() -> {
+                    deviceActions.executeConfirmedWhatsAppCall(
+                        recipientName = turn.recipientParam,
+                        callMode = turn.secondaryParam,
                         language = lang
                     )
                 }
@@ -1088,7 +1291,9 @@ class SathiViewModel(
                     if (outcome.label.isNotBlank()) actionLabel = outcome.label
                     if (turn.actionType == PhoneActionType.OPEN_APP ||
                         turn.actionType == PhoneActionType.YOUTUBE ||
-                        turn.actionType == PhoneActionType.SOCIAL_MESSAGE_CONFIRM
+                        turn.actionType == PhoneActionType.SOCIAL_MESSAGE_CONFIRM ||
+                        turn.actionType == PhoneActionType.WHATSAPP_CALL ||
+                        turn.actionType == PhoneActionType.GO_HOME
                     ) {
                         ensureFloatingOrbStartedForExternalApp()
                     }
@@ -1256,6 +1461,11 @@ class SathiViewModel(
 
         val outcome = when (pending.type) {
             PhoneActionType.CALL_CONFIRM -> deviceActions.executeConfirmedCall(resolvedTarget, lang)
+            PhoneActionType.WHATSAPP_CALL -> deviceActions.executeConfirmedWhatsAppCall(
+                recipientName = resolvedRecipient.ifBlank { resolvedTarget },
+                callMode = resolvedMessage.ifBlank { "voice" },
+                language = lang
+            )
             PhoneActionType.SMS_CONFIRM -> deviceActions.executeConfirmedSms(
                 target = resolvedTarget,
                 body = resolvedMessage,
@@ -1926,6 +2136,216 @@ class SathiViewModel(
         }
         _bannerState.value = UiBannerState.Info(summary)
         return summary
+    }
+
+    fun setUserProfileEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setUserProfileEnabled(enabled)
+            val lang = currentLanguage()
+            _bannerState.value = UiBannerState.Info(
+                if (enabled) {
+                    if (lang == SathiLanguage.BN) "ইউজার প্রোফাইল এনাবল করা হয়েছে ✓" else "User Profile enabled ✓"
+                } else {
+                    if (lang == SathiLanguage.BN) "ইউজার প্রোফাইল সাময়িক বন্ধ করা হয়েছে" else "User Profile paused"
+                }
+            )
+        }
+    }
+
+    fun saveUserProfileDetails(name: String, title: String, bio: String) {
+        val cleanName = name.trim()
+        val lang = currentLanguage()
+        viewModelScope.launch {
+            if (cleanName.isNotBlank()) {
+                repository.updateUserPreferences(currentUserId, cleanName, lang.code, currentVoice().code)
+            }
+            preferences.saveUserProfileExtras(title, bio)
+            _bannerState.value = UiBannerState.Info(
+                if (lang == SathiLanguage.BN) "ইউজার প্রোফাইল সংরক্ষিত হয়েছে ✓" else "User Profile saved ✓"
+            )
+        }
+    }
+
+    fun setBackgroundAssistantEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setBackgroundAssistantEnabled(enabled)
+            val lang = currentLanguage()
+            if (enabled) {
+                SathiQuickNotificationHelper.syncNotification(appContext, localSettings.value.persistentNotificationEnabled, lang)
+                if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+                    localSettings.value.wakeWordEnabled
+                ) {
+                    SathiWakeWordService.startService(appContext)
+                }
+            }
+            _bannerState.value = UiBannerState.Info(
+                if (enabled) {
+                    if (lang == SathiLanguage.BN) "ব্যাকগ্রাউন্ড অ্যাসিস্ট্যান্ট ও অটো-আপডেট এনাবল হয়েছে ✓"
+                    else "Background assistant & updates enabled ✓"
+                } else {
+                    if (lang == SathiLanguage.BN) "ব্যাকগ্রাউন্ড অ্যাসিস্ট্যান্ট বন্ধ করা হয়েছে"
+                    else "Background assistant disabled"
+                }
+            )
+        }
+    }
+
+    fun setAnimatedBackgroundEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setAnimatedBackgroundEnabled(enabled) }
+    }
+
+    fun runBackgroundUpdateNow(context: Context = appContext) {
+        if (_backgroundSyncBusy.value) return
+        val lang = currentLanguage()
+        viewModelScope.launch {
+            _backgroundSyncBusy.value = true
+            try {
+                val bat = refreshBatteryPercent()
+                val online = networkMonitor.isOnline()
+                if (online) {
+                    refreshLiveWeather()
+                    val q = if (lang == SathiLanguage.BN) "আজকের বাংলাদেশের ও বিশ্বের শীর্ষ খবর" else "today top breaking world news"
+                    val headlines = runCatching { webSearchService.searchWeb(q, lang) }.getOrDefault(emptyList())
+                    if (headlines.isNotEmpty()) {
+                        _todayHeadlines.value = headlines.take(5)
+                    }
+                }
+                if (localSettings.value.backgroundAssistantEnabled &&
+                    Settings.canDrawOverlays(context) &&
+                    !SathiFloatingService.isRunning.value
+                ) {
+                    runCatching {
+                        val intent = Intent(context, SathiFloatingService::class.java).apply {
+                            action = SathiFloatingService.ACTION_DOCK_ON_APP_OPEN
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            context.startForegroundService(intent)
+                        } else {
+                            context.startService(intent)
+                        }
+                    }
+                }
+                preferences.recordBackgroundSyncTimestamp()
+                val batPart = if (bat != null) " • 🔋 $bat%" else ""
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) {
+                        "ব্যাকগ্রাউন্ড আপডেট সম্পন্ন$batPart (${if (online) "অনলাইন সিঙ্ক ✓" else "অফলাইন মোড"})"
+                    } else {
+                        "Background update completed$batPart (${if (online) "Online sync ✓" else "Offline"})"
+                    }
+                )
+            } catch (e: Exception) {
+                pushErrorEntry(
+                    title = if (lang == SathiLanguage.BN) "ব্যাকগ্রাউন্ড আপডেট ত্রুটি" else "Background Update Error",
+                    message = e.localizedMessage ?: "Sync failed",
+                    source = "Background"
+                )
+            } finally {
+                _backgroundSyncBusy.value = false
+            }
+        }
+    }
+
+    fun pushErrorEntry(
+        title: String,
+        message: String,
+        source: String,
+        actionHint: String = ""
+    ) {
+        val cleanMsg = message.trim()
+        if (cleanMsg.isBlank()) return
+        val current = _errorBoxEntries.value
+        if (current.firstOrNull()?.message == cleanMsg) return
+        val entry = SathiErrorEntry(
+            id = UUID.randomUUID().toString(),
+            title = title,
+            message = cleanMsg,
+            source = source,
+            actionHint = actionHint
+        )
+        _errorBoxEntries.value = (listOf(entry) + current).take(10)
+    }
+
+    fun dismissErrorEntry(id: String) {
+        _errorBoxEntries.value = _errorBoxEntries.value.filterNot { it.id == id }
+        if (_errorBoxEntries.value.isEmpty()) {
+            clearBanner()
+        }
+    }
+
+    fun clearErrorBox() {
+        _errorBoxEntries.value = emptyList()
+        clearBanner()
+    }
+
+    fun runErrorBoxDiagnostics(context: Context = appContext) {
+        val lang = currentLanguage()
+        val settings = localSettings.value
+        val issues = mutableListOf<SathiErrorEntry>()
+
+        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!micGranted) {
+            issues += SathiErrorEntry(
+                id = "diag_mic",
+                title = if (lang == SathiLanguage.BN) "মাইক্রোফোন অনুমতি নেই" else "Microphone Permission Missing",
+                message = if (lang == SathiLanguage.BN) {
+                    "ভয়েস চ্যাট ও ওয়েক-ওয়ার্ড চালানোর জন্য মাইক্রোফোন অনুমতি প্রয়োজন।"
+                } else {
+                    "Microphone permission is required for voice commands and wake word."
+                },
+                source = "Permission",
+                actionHint = if (lang == SathiLanguage.BN) "মাইক বাটনে ট্যাপ করে অনুমতি দিন" else "Tap the mic button to grant access"
+            )
+        }
+        if (settings.backgroundAssistantEnabled && !Settings.canDrawOverlays(context)) {
+            issues += SathiErrorEntry(
+                id = "diag_overlay",
+                title = if (lang == SathiLanguage.BN) "ভাসমান উইন্ডো অনুমতি বাকি" else "Overlay Permission Needed",
+                message = if (lang == SathiLanguage.BN) {
+                    "ব্যাকগ্রাউন্ডে ভার্চুয়াল উইন্ডো দেখাতে 'Display over other apps' চালু করুন।"
+                } else {
+                    "Enable 'Display over other apps' so Sathi runs smoothly in the background."
+                },
+                source = "Overlay",
+                actionHint = if (lang == SathiLanguage.BN) "সেটিংস থেকে Overlay অনুমতি দিন" else "Allow Overlay in Settings"
+            )
+        }
+        if (!networkMonitor.isOnline() && !settings.offlineModeEnabled) {
+            issues += SathiErrorEntry(
+                id = "diag_net",
+                title = if (lang == SathiLanguage.BN) "ইন্টারনেট সংযোগ নেই" else "No Internet Connection",
+                message = if (lang == SathiLanguage.BN) {
+                    "লাইভ এআই ও ওয়েব রিসার্চের জন্য ওয়াই-ফাই বা মোবাইল ডাটা চালু করুন।"
+                } else {
+                    "Enable Wi-Fi or mobile data for live AI and Deep Research."
+                },
+                source = "Network"
+            )
+        }
+        if (settings.customGeminiApiKey.isBlank()) {
+            issues += SathiErrorEntry(
+                id = "diag_key",
+                title = if (lang == SathiLanguage.BN) "Google API Key যুক্ত নেই" else "Google API Key Not Set",
+                message = if (lang == SathiLanguage.BN) {
+                    "পূর্ণ জেমিনি বুদ্ধিমত্তা ও লাইভ সার্চ পেতে উপরের চাবি (🔑) আইকন থেকে Google API Key যোগ করুন।"
+                } else {
+                    "Add your Google API Key from the top key (🔑) icon for full Gemini intelligence."
+                },
+                source = "API"
+            )
+        }
+
+        if (issues.isEmpty()) {
+            clearErrorBox()
+            _bannerState.value = UiBannerState.Info(
+                if (lang == SathiLanguage.BN) "সিস্টেম চেক সম্পন্ন: কোনো এরর পাওয়া যায়নি ✓"
+                else "System scan complete: No errors found ✓"
+            )
+        } else {
+            val existingNonDiag = _errorBoxEntries.value.filterNot { it.id.startsWith("diag_") }
+            _errorBoxEntries.value = (issues + existingNonDiag).take(10)
+        }
     }
 
     fun clearBanner() {

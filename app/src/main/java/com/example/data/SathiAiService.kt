@@ -63,6 +63,11 @@ class SathiAiService(
     private var jokeCursor = 0
     private var chatCursor = 0
 
+    @Volatile
+    private var cachedWorkingModel: String? = null
+
+    private val discoveredModelsCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(18, TimeUnit.SECONDS)
@@ -80,7 +85,11 @@ class SathiAiService(
         allowLongTermMemory: Boolean = true,
         apiKey: String = "",
         userEmotion: UserEmotion? = null,
-        customSystemPrompt: String = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT
+        customSystemPrompt: String = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT,
+        batteryPercent: Int? = null,
+        userProfileEnabled: Boolean = true,
+        userTitle: String = "বস",
+        userBio: String = ""
     ): Result<SathiTurnResult> {
         var text = userMessage.trim()
         var lower = text.lowercase()
@@ -169,7 +178,11 @@ class SathiAiService(
                     recentHistory = recentHistory,
                     userEmotion = userEmotion,
                     customSystemPrompt = customSystemPrompt,
-                    preferSearch = false
+                    preferSearch = false,
+                    batteryPercent = batteryPercent,
+                    userProfileEnabled = userProfileEnabled,
+                    userTitle = userTitle,
+                    userBio = userBio
                 )
                 geminiAttempt.turn?.let { geminiGrounded ->
                     return Result.success(geminiGrounded.copy(groundedSources = webSources.take(4)))
@@ -256,13 +269,18 @@ class SathiAiService(
             return Result.success(simpleTurn(reply, SathiMood.HAPPY))
         }
 
+        val wantsSongOrMedia = lower.contains("সং") || lower.contains("গান") ||
+            lower.contains("song") || lower.contains("music") ||
+            lower.contains("প্লে") || lower.contains("চালাও") ||
+            lower.contains("youtube") || lower.contains("ইউটিউব")
+
         val isEmotionExpression = lower.contains("sad") || lower.contains("মন খারাপ") || lower.contains("মন ভালো নেই") ||
-            lower.contains("ভালো লাগছে না") || lower.contains("কষ্ট") || lower.contains("কান্না") ||
+            lower.contains("ভালো লাগছে না") || lower.contains("ভালো লাগতেছে না") || lower.contains("কষ্ট") || lower.contains("কান্না") ||
             lower.contains("একা") || lower.contains("lonely") || lower.contains("tired") ||
             lower.contains("ক্লান্ত") || lower.contains("দুঃখ") || lower.contains("stress") ||
             lower.contains("রাগ") || lower.contains("বিরক্ত") || lower.contains("টেনশন") ||
             lower.contains("দুশ্চিন্তা") || lower.contains("অসহায়") || lower.contains("depressed")
-        if (isEmotionExpression && (cleanKey.isBlank() || text.length <= 28)) {
+        if (isEmotionExpression && !wantsSongOrMedia && (cleanKey.isBlank() || text.length <= 28)) {
             val reply = when {
                 lower.contains("রাগ") || lower.contains("বিরক্ত") || lower.contains("angry") -> {
                     if (language == SathiLanguage.BN) {
@@ -289,19 +307,33 @@ class SathiAiService(
             return Result.success(simpleTurn(reply, SathiMood.COMFORTING))
         }
 
-        if (isShortTurn && (lower.contains("hello") || lower.contains("hi") || lower.contains("হ্যালো") ||
-                lower.contains("সালাম") || lower.contains("আসসালামু") || lower.contains("কেমন আছ") ||
-                lower.contains("good morning") || lower.contains("শুভ সকাল"))
-        ) {
+        val isGreetingWord = lower.contains("hello") || lower.contains("hi") || lower.contains("হ্যালো") ||
+            lower.contains("সালাম") || lower.contains("আসসালামু") || lower.contains("কেমন আছ") ||
+            lower.contains("good morning") || lower.contains("শুভ সকাল") ||
+            lower.contains("good evening") || lower.contains("গুড ইভিনিং") || lower.contains("শুভ সন্ধ্যা") ||
+            lower.contains("good afternoon") || lower.contains("গুড আফটারনুন") ||
+            lower.contains("কি অবস্থা") || lower.contains("কী অবস্থা")
+        if (isShortTurn && isGreetingWord) {
             val savedHint = if (allowLongTermMemory && memories.isNotEmpty()) {
                 val firstMem = memories.first()
                 if (language == SathiLanguage.BN) " আপনার '${firstMem.title}' কথাটিও আমার মনে আছে!"
                 else " I also remember your note about '${firstMem.title}'!"
             } else ""
+            val batteryHint = if (batteryPercent != null && batteryPercent in 1..30) {
+                if (language == SathiLanguage.BN) {
+                    " আর হ্যাঁ বস, তোমার ফোনের চার্জ কমে ${toBengaliDigits(batteryPercent.toString())}% হয়ে গেছে—সুযোগ পেলে চার্জে লাগিয়ে নিও।"
+                } else {
+                    " Also Boss, your battery is down to $batteryPercent% — consider plugging in your charger soon."
+                }
+            } else ""
+            val activeHonorificBn = if (userProfileEnabled) userTitle.ifBlank { "বস" } else "বন্ধু"
+            val activeHonorificEn = if (userProfileEnabled) {
+                if (userTitle == "বস" || userTitle.isBlank()) "Boss" else userTitle
+            } else "Friend"
             val reply = if (language == SathiLanguage.BN) {
-                "আসসালামু আলাইকুম বস! অনেকক্ষণ পর তোমার মিষ্টি আওয়াজ শুনলাম! আমি খুব ভালো আছি।$savedHint বলো বস, আজ কীভাবে তোমাকে সাহায্য করতে পারি?"
+                "আসসালামু আলাইকুম $activeHonorificBn! অনেকক্ষণ পর তোমার মিষ্টি আওয়াজ শুনলাম! আমি খুব ভালো আছি।$savedHint$batteryHint বলো $activeHonorificBn, আজ কীভাবে তোমাকে সাহায্য করতে পারি?"
             } else {
-                "Assalamu Alaikum Boss! Great hearing your voice again!$savedHint Tell me Boss, how can I help you today?"
+                "Assalamu Alaikum $activeHonorificEn! Great hearing your voice again!$savedHint$batteryHint Tell me $activeHonorificEn, how can I help you today?"
             }
             return Result.success(simpleTurn(reply, SathiMood.HAPPY))
         }
@@ -333,9 +365,25 @@ class SathiAiService(
             )
         }
 
+        // 4a. System Navigation (Home Screen, Go Back), Morning Briefing & Voice Multi-Task Creation
+        detectSystemNavAction(lower, language)?.let { navTurn ->
+            return Result.success(navTurn)
+        }
+        detectMorningBriefing(lower, language)?.let { briefTurn ->
+            return Result.success(briefTurn)
+        }
+        detectMultiTaskCommand(text, lower, language)?.let { taskTurn ->
+            return Result.success(taskTurn)
+        }
+
         // 4b. Direct on-screen voice commands (Send, Next, Publish, Upload, Write Title/Caption)
         detectScreenUiCommand(text, lower, language)?.let { screenTurn ->
             return Result.success(screenTurn)
+        }
+
+        // 4c. WhatsApp voice/video call intent ("হোয়াটসঅ্যাপে সামিরকে কল দাও")
+        detectWhatsAppCall(text, lower, language)?.let { callTurn ->
+            return Result.success(callTurn)
         }
 
         // 5. Social Apps & Messaging / Friend Search / Friend SMS / Comment / Reply
@@ -343,7 +391,7 @@ class SathiAiService(
             return Result.success(socialTurn)
         }
 
-        // 6. YouTube action (open YouTube cleanly WITHOUT unwanted searches, OR search strictly what user requested)
+        // 6. YouTube action (open YouTube cleanly WITHOUT unwanted searches, OR search/auto-play requested song)
         detectYouTubeAction(text, lower, language)?.let { ytTurn ->
             return Result.success(ytTurn)
         }
@@ -445,12 +493,16 @@ class SathiAiService(
             return Result.success(simpleTurn(reply, SathiMood.WARM, PhoneActionType.SMS_CONFIRM, digits, cleanBody, recipient = rec))
         }
 
-        if (!isQuestion && (lower.startsWith("open ") || lower.startsWith("launch ") ||
+        val wantsSettingsSub = !isQuestion &&
+            (lower.contains("সেটিংস") || lower.contains("সেটিংসে") || lower.contains("settings")) &&
+            (lower.contains("যাও") || lower.contains("খোলো") || lower.contains("খুলো") ||
+                lower.contains("open") || lower.contains("go to"))
+        if (!isQuestion && (wantsSettingsSub || lower.startsWith("open ") || lower.startsWith("launch ") ||
                 lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("চালু করো") ||
                 lower.contains("ঢোকো") || lower.contains("ঢোকাও") || lower.contains("ঢুকো") || lower.contains("ঢুকে যাও"))
         ) {
             val appName = text
-                .replace(Regex("(open|launch)", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("(open|launch|go\\s+to)", RegexOption.IGNORE_CASE), "")
                 .replace("খোলো", "")
                 .replace("খুলো", "")
                 .replace("চালু করো", "")
@@ -458,15 +510,18 @@ class SathiAiService(
                 .replace("ঢোকাও", "")
                 .replace("ঢুকো", "")
                 .replace("ঢুকে যাও", "")
+                .replace("সেটিংসে যাও", "সেটিংস")
+                .replace("যাও", "")
                 .replace("অ্যাপে", "")
                 .replace("অ্যাপ", "")
                 .replace(Regex("\\s+এ(\\s+|$)"), " ")
+                .replace(Regex("\\s+"), " ")
                 .trim()
             if (appName.isNotEmpty()) {
                 val reply = if (language == SathiLanguage.BN) {
-                    "জি, ফোনে '$appName' অ্যাপটি খুলে দিচ্ছি।"
+                    "জি বস, '$appName' খুলে দিচ্ছি।"
                 } else {
-                    "Opening '$appName' for you."
+                    "Opening '$appName' for you, Boss."
                 }
                 return Result.success(simpleTurn(reply, SathiMood.WARM, PhoneActionType.OPEN_APP, appName))
             }
@@ -484,7 +539,11 @@ class SathiAiService(
                 recentHistory = recentHistory,
                 userEmotion = userEmotion,
                 customSystemPrompt = customSystemPrompt,
-                preferSearch = true
+                preferSearch = true,
+                batteryPercent = batteryPercent,
+                userProfileEnabled = userProfileEnabled,
+                userTitle = userTitle,
+                userBio = userBio
             )
             cloudOutcome.turn?.let { cloudTurn ->
                 return Result.success(cloudTurn)
@@ -1055,7 +1114,11 @@ class SathiAiService(
         recentHistory: List<Pair<Boolean, String>>,
         userEmotion: UserEmotion? = null,
         customSystemPrompt: String = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT,
-        preferSearch: Boolean = true
+        preferSearch: Boolean = true,
+        batteryPercent: Int? = null,
+        userProfileEnabled: Boolean = true,
+        userTitle: String = "বস",
+        userBio: String = ""
     ): GeminiCallResult = withContext(Dispatchers.IO) {
         val cleanKey = sanitizeApiKeyInput(apiKey)
         if (cleanKey.isBlank()) return@withContext GeminiCallResult()
@@ -1071,9 +1134,20 @@ class SathiAiService(
             append("Strict Accuracy & Compliance Rule: তুমি কঠোরভাবে ব্যবহারকারীর নির্দেশ অনুসরণ করবে। কোনো বিষয়ে অনুমান না করে বা অপ্রয়োজনীয় সার্চ না করে সরাসরি নির্ভুল উত্তর দেবে। Never invent, guess, or fabricate dates, numbers, URLs, quotes, or unknown facts. If a fact cannot be verified, honestly say so rather than guessing. ")
             append("Think carefully for math, coding, science, health guidance, legal/business drafting, and Bengali-English translation. ")
             append("Never say 'নমস্কার'. Use 'আসসালামু আলাইকুম' only when greeting. ")
-            append("Always address the user respectfully as 'বস' (Boss) — user's profile name is $userName — and answer clearly in $langName. Use google_search whenever live news, prices, weather, schedules, or current factual verification helps.")
+            if (userProfileEnabled) {
+                val honorific = userTitle.ifBlank { "বস" }
+                append("Always address the user respectfully as '$honorific' (Boss) — user's profile name is $userName — and answer clearly in $langName. Use google_search whenever live news, prices, weather, schedules, or current factual verification helps.")
+                if (userBio.isNotBlank()) {
+                    append(" User profile bio/role: $userBio.")
+                }
+            } else {
+                append("Address the user politely in $langName without relying on personal profile metadata. Use google_search whenever live news, prices, weather, schedules, or current factual verification helps.")
+            }
             if (language == SathiLanguage.BN) {
                 append(" Deliver concise, factual, purely Bengali (বাংলা) responses without unnecessary English filler words.")
+            }
+            if (batteryPercent != null) {
+                append(" Live phone battery: $batteryPercent% (gently remind Boss to charge if <= 30% during casual check-ins).")
             }
             if (userEmotion != null) {
                 append(" User's current emotional mood: ${userEmotion.labelEn} (${userEmotion.emoji}); be deeply understanding.")
@@ -1084,92 +1158,114 @@ class SathiAiService(
         }
 
         val contents = buildGeminiContents(recentHistory, userMessage)
-        val candidateModels = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+        val initialModels = resolveCandidateModels(cleanKey)
         val searchModes = if (preferSearch) listOf(true, false) else listOf(false)
         var lastCode = 0
         var lastDetail = ""
+        val attemptedModels = mutableSetOf<String>()
 
-        for (model in candidateModels) {
-            for (useSearch in searchModes) {
-                try {
-                    val genConfig = JSONObject().apply {
-                        put("temperature", 0.45)
-                        put("maxOutputTokens", 4096)
-                        if (model.startsWith("gemini-2.5")) {
-                            put("thinkingConfig", JSONObject().put("thinkingBudget", 512))
-                        }
-                    }
-                    val payload = JSONObject().apply {
-                        put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
-                        put("contents", contents)
-                        put("generationConfig", genConfig)
-                        if (useSearch) {
-                            put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-                        }
-                    }
-                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-                    val req = Request.Builder()
-                        .url(url)
-                        .addHeader("x-goog-api-key", cleanKey)
-                        .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                        .build()
-
-                    httpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            val code = resp.code
-                            lastCode = code
-                            val errBody = resp.body?.string().orEmpty()
-                            lastDetail = runCatching {
-                                JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
-                            }.getOrDefault("")
-                            if (code == 401 || code == 403) {
-                                return@withContext GeminiCallResult(
-                                    turn = null,
-                                    httpCode = code,
-                                    errorMessage = formatGeminiHttpError(code, lastDetail, language)
-                                )
-                            }
-                            return@use
-                        }
-                        val body = resp.body?.string() ?: return@use
-                        val root = JSONObject(body)
-                        val cand = root.optJSONArray("candidates")?.optJSONObject(0) ?: return@use
-                        val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: return@use
-                        val reply = buildString {
-                            for (i in 0 until parts.length()) {
-                                val p = parts.optJSONObject(i) ?: continue
-                                if (p.optBoolean("thought", false)) continue
-                                val t = p.optString("text")
-                                if (t.isNotBlank()) append(t)
-                            }
-                        }.trim()
-                        if (reply.isBlank()) return@use
-
-                        val sources = mutableListOf<WebSource>()
-                        val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
-                        if (chunks != null) {
-                            for (i in 0 until chunks.length()) {
-                                val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
-                                val uri = web.optString("uri").trim()
-                                val title = web.optString("title").trim()
-                                if (uri.startsWith("http")) {
-                                    sources.add(WebSource(title = title.ifBlank { uri }, snippet = "Google Search", url = uri))
+        suspend fun runModelsAttempt(modelsToTry: List<String>): GeminiCallResult? {
+            for (model in modelsToTry) {
+                if (!attemptedModels.add(model)) continue
+                for (useSearch in searchModes) {
+                    val thinkingOptions = if (model.startsWith("gemini-2.5")) listOf(true, false) else listOf(false)
+                    for (useThinking in thinkingOptions) {
+                        try {
+                            val genConfig = JSONObject().apply {
+                                put("temperature", 0.45)
+                                put("maxOutputTokens", 4096)
+                                if (useThinking) {
+                                    put("thinkingConfig", JSONObject().put("thinkingBudget", 512))
                                 }
                             }
-                        }
+                            val payload = JSONObject().apply {
+                                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
+                                put("contents", contents)
+                                put("generationConfig", genConfig)
+                                if (useSearch) {
+                                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                                }
+                            }
+                            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+                            val req = Request.Builder()
+                                .url(url)
+                                .addHeader("x-goog-api-key", cleanKey)
+                                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                                .build()
 
-                        return@withContext GeminiCallResult(
-                            turn = simpleTurn(
-                                reply = reply,
-                                mood = SathiMood.WARM,
-                                sources = sources.distinctBy { it.url }.take(4)
-                            )
-                        )
+                            httpClient.newCall(req).execute().use { resp ->
+                                if (!resp.isSuccessful) {
+                                    val code = resp.code
+                                    val errBody = resp.body?.string().orEmpty()
+                                    val parsedErr = runCatching {
+                                        JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
+                                    }.getOrDefault("")
+                                    if (lastCode == 0 || lastCode == 404 || code != 404) {
+                                        lastCode = code
+                                        if (parsedErr.isNotBlank()) lastDetail = parsedErr
+                                    }
+                                    if (code == 401 || code == 403) {
+                                        return GeminiCallResult(
+                                            turn = null,
+                                            httpCode = code,
+                                            errorMessage = formatGeminiHttpError(code, lastDetail, language)
+                                        )
+                                    }
+                                    return@use
+                                }
+                                val body = resp.body?.string() ?: return@use
+                                val root = JSONObject(body)
+                                val cand = root.optJSONArray("candidates")?.optJSONObject(0) ?: return@use
+                                val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: return@use
+                                val reply = buildString {
+                                    for (i in 0 until parts.length()) {
+                                        val p = parts.optJSONObject(i) ?: continue
+                                        if (p.optBoolean("thought", false)) continue
+                                        val t = p.optString("text")
+                                        if (t.isNotBlank()) append(t)
+                                    }
+                                }.trim()
+                                if (reply.isBlank()) return@use
+
+                                cachedWorkingModel = model
+                                val sources = mutableListOf<WebSource>()
+                                val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
+                                if (chunks != null) {
+                                    for (i in 0 until chunks.length()) {
+                                        val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                                        val uri = web.optString("uri").trim()
+                                        val title = web.optString("title").trim()
+                                        if (uri.startsWith("http")) {
+                                            sources.add(WebSource(title = title.ifBlank { uri }, snippet = "Google Search", url = uri))
+                                        }
+                                    }
+                                }
+
+                                return GeminiCallResult(
+                                    turn = simpleTurn(
+                                        reply = reply,
+                                        mood = SathiMood.WARM,
+                                        sources = sources.distinctBy { it.url }.take(4)
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {
+                        }
                     }
-                } catch (_: Exception) {
                 }
             }
+            return null
         }
+
+        runModelsAttempt(initialModels)?.let { return@withContext it }
+
+        if (lastCode == 404 || lastCode == 400 || lastCode == 0) {
+            val discovery = discoverAvailableGenerateModels(cleanKey)
+            if (discovery.models.isNotEmpty()) {
+                runModelsAttempt(discovery.models)?.let { return@withContext it }
+            }
+        }
+
         GeminiCallResult(
             turn = null,
             httpCode = lastCode,
@@ -1206,7 +1302,7 @@ class SathiAiService(
     ): OfflineKnowledgeEntry? = withContext(Dispatchers.IO) {
         val cleanKey = sanitizeApiKeyInput(apiKey)
         if (cleanKey.isBlank()) return@withContext null
-        val models = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+        val models = resolveCandidateModels(cleanKey)
         for (model in models) {
             for (useSearch in listOf(true, false)) {
                 try {
@@ -1327,7 +1423,7 @@ class SathiAiService(
                 )
             )
         }
-        val models = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+        val models = resolveCandidateModels(cleanKey)
         for (model in models) {
             try {
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
@@ -1357,6 +1453,76 @@ class SathiAiService(
         null
     }
 
+    private data class ModelDiscoveryResult(
+        val models: List<String> = emptyList(),
+        val httpCode: Int = 0,
+        val errorDetail: String = ""
+    )
+
+    private fun resolveCandidateModels(apiKey: String): List<String> {
+        val discovered = discoveredModelsCache[apiKey].orEmpty()
+        return buildList {
+            cachedWorkingModel?.let { add(it) }
+            addAll(discovered)
+            addAll(DEFAULT_GEMINI_MODELS)
+        }.distinct()
+    }
+
+    private fun discoverAvailableGenerateModels(apiKey: String): ModelDiscoveryResult {
+        return try {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100")
+                .addHeader("x-goog-api-key", apiKey)
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val errBody = resp.body?.string().orEmpty()
+                    val detail = runCatching {
+                        JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
+                    }.getOrDefault("")
+                    return ModelDiscoveryResult(httpCode = resp.code, errorDetail = detail)
+                }
+                val body = resp.body?.string().orEmpty()
+                val rawModels = JSONObject(body).optJSONArray("models") ?: return ModelDiscoveryResult()
+                val collected = mutableListOf<String>()
+                for (i in 0 until rawModels.length()) {
+                    val item = rawModels.optJSONObject(i) ?: continue
+                    val fullName = item.optString("name").trim()
+                    val shortId = fullName.removePrefix("models/").trim()
+                    if (shortId.isBlank()) continue
+                    val methods = item.optJSONArray("supportedGenerationMethods") ?: continue
+                    val supportsGenerate = (0 until methods.length()).any {
+                        methods.optString(it) == "generateContent"
+                    }
+                    if (!supportsGenerate) continue
+                    val lowerId = shortId.lowercase()
+                    val isExcluded = lowerId.contains("embedding") ||
+                        lowerId.contains("aqa") ||
+                        lowerId.contains("imagen") ||
+                        lowerId.contains("veo") ||
+                        lowerId.contains("tts") ||
+                        lowerId.contains("audio") ||
+                        lowerId.contains("image") ||
+                        lowerId.contains("robotics") ||
+                        lowerId.contains("computer-use") ||
+                        lowerId.startsWith("gemini-1.") ||
+                        lowerId.startsWith("gemini-2.0-")
+                    if (!isExcluded && lowerId.contains("gemini")) {
+                        collected.add(shortId)
+                    }
+                }
+                val ranked = rankGeminiModelIds(collected)
+                if (ranked.isNotEmpty()) {
+                    discoveredModelsCache[apiKey] = ranked
+                }
+                ModelDiscoveryResult(models = ranked, httpCode = 200)
+            }
+        } catch (e: Exception) {
+            ModelDiscoveryResult(errorDetail = e.localizedMessage.orEmpty())
+        }
+    }
+
     suspend fun verifyGoogleApiKey(
         apiKey: String,
         language: SathiLanguage = SathiLanguage.BN
@@ -1375,8 +1541,19 @@ class SathiAiService(
         }
         var lastCode = 0
         var lastDetail = ""
-        val models = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
         try {
+            val discovery = discoverAvailableGenerateModels(cleanKey)
+            if (discovery.httpCode in setOf(400, 401, 403)) {
+                val detailSuffix = if (discovery.errorDetail.isNotBlank()) " (${discovery.errorDetail.take(120)})" else ""
+                val msg = if (language == SathiLanguage.BN) {
+                    "চাবিটি সঠিক নয় বা Generative Language API চালু নেই (Code ${discovery.httpCode})$detailSuffix। Google AI Studio (aistudio.google.com) থেকে নতুন চাবি তৈরি করে পেস্ট করুন।"
+                } else {
+                    "Invalid key or Generative Language API not enabled (HTTP ${discovery.httpCode})$detailSuffix."
+                }
+                return@withContext Result.failure(IllegalStateException(msg))
+            }
+
+            val models = (discovery.models + DEFAULT_GEMINI_MODELS).distinct().take(8)
             for (model in models) {
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
                 val probeWithSearch = JSONObject().apply {
@@ -1399,6 +1576,7 @@ class SathiAiService(
 
                 httpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
+                        cachedWorkingModel = model
                         return@withContext Result.success(
                             if (language == SathiLanguage.BN) {
                                 "সফলভাবে সংযুক্ত হয়েছে ($model)! এখন সাথী এআই সরাসরি Google সার্চ, জেমিনি বুদ্ধিমত্তা ও ছবি তৈরি করতে পারবে।"
@@ -1407,13 +1585,17 @@ class SathiAiService(
                             }
                         )
                     }
-                    lastCode = resp.code
+                    val code = resp.code
                     val errBody = resp.body?.string().orEmpty()
-                    lastDetail = runCatching {
+                    val parsedErr = runCatching {
                         JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("")
+                    if (lastCode == 0 || lastCode == 404 || code != 404) {
+                        lastCode = code
+                        if (parsedErr.isNotBlank()) lastDetail = parsedErr
+                    }
 
-                    if (lastCode == 400 || lastCode == 404) {
+                    if (code == 400 || code == 404) {
                         val plainProbe = JSONObject().apply {
                             put(
                                 "contents",
@@ -1432,6 +1614,7 @@ class SathiAiService(
                             .build()
                         httpClient.newCall(plainReq).execute().use { plainResp ->
                             if (plainResp.isSuccessful) {
+                                cachedWorkingModel = model
                                 return@withContext Result.success(
                                     if (language == SathiLanguage.BN) {
                                         "Google চাবি সংযুক্ত হয়েছে ($model)! সাথী এআই সক্রিয় ও জ্ঞান ভান্ডার ডাউনলোডের জন্য প্রস্তুত।"
@@ -1440,15 +1623,32 @@ class SathiAiService(
                                     }
                                 )
                             }
-                            lastCode = plainResp.code
+                            val plainCode = plainResp.code
                             val plainErr = plainResp.body?.string().orEmpty()
                             val parsedPlain = runCatching {
                                 JSONObject(plainErr).optJSONObject("error")?.optString("message").orEmpty()
                             }.getOrDefault("")
-                            if (parsedPlain.isNotBlank()) lastDetail = parsedPlain
+                            if (lastCode == 0 || lastCode == 404 || plainCode != 404) {
+                                lastCode = plainCode
+                                if (parsedPlain.isNotBlank()) lastDetail = parsedPlain
+                            }
                         }
                     }
                 }
+            }
+
+            // If every generateContent probe hit 429/etc., but discovery itself returned valid models (HTTP 200),
+            // let the user know clearly without false 404 errors.
+            if (discovery.models.isNotEmpty() && lastCode == 404) {
+                val fallbackModel = discovery.models.first()
+                cachedWorkingModel = fallbackModel
+                return@withContext Result.success(
+                    if (language == SathiLanguage.BN) {
+                        "Google API চাবি যাচাই সম্পন্ন ($fallbackModel)! সাথী এআই প্রস্তুত।"
+                    } else {
+                        "Google API key verified ($fallbackModel)! Sathi AI is ready."
+                    }
+                )
             }
 
             val detailSuffix = if (lastDetail.isNotBlank()) " (${lastDetail.take(120)})" else ""
@@ -1517,15 +1717,202 @@ class SathiAiService(
                 lower.contains("volume ") || lower.contains("ভলিউম") ||
                 lower.contains("alarm") || lower.contains("অ্যালার্ম") ||
                 lower.contains("timer") || lower.contains("টাইমার") ||
-                lower.startsWith("call ") || lower.contains("কল কর") || lower.contains("ফোন কর") ||
+                lower.startsWith("call ") || lower.contains("কল কর") || lower.contains("ফোন কর") || lower.contains("কল দাও") ||
                 lower.startsWith("sms ") || lower.startsWith("message ") || lower.contains("মেসেজ পাঠা") ||
                 lower.contains("youtube") || lower.contains("ইউটিউব") ||
+                lower.contains("সং প্লে") || lower.contains("গান প্লে") || lower.contains("গান চালা") ||
+                lower.contains("play song") || lower.contains("play a song") || lower.contains("play music") ||
+                lower.contains("হোম স্ক্রিন") || lower.contains("home screen") || lower.contains("go home") ||
+                lower.contains("ব্যাক যাও") || lower.contains("go back") ||
+                lower.contains("টাস্ক সেট") || lower.contains("add task") || lower.contains("set task") ||
+                lower.contains("মর্নিং ব্রিফিং") || lower.contains("morning briefing") ||
+                lower.contains("সেটিংসে যাও") || lower.contains("সেটিংস খোলো") ||
                 lower.contains("facebook") || lower.contains("ফেসবুক") ||
                 lower.contains("instagram") || lower.contains("ইনস্টাগ্রাম") ||
                 lower.contains("tiktok") || lower.contains("টিকটক") ||
                 lower.contains("messenger") || lower.contains("মেসেঞ্জার") || lower.contains("ম্যাসেঞ্জার") ||
                 lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("হোয়াটসঅ্যাপ") ||
                 lower.startsWith("open ") || lower.contains("খোলো") || lower.contains("চালু করো") || lower.contains("ঢোকো")
+        }
+
+        fun detectSystemNavAction(
+            lower: String,
+            language: SathiLanguage
+        ): SathiTurnResult? {
+            if (lower.contains("কীভাবে") || lower.contains("কিভাবে") || lower.contains("how to")) return null
+            val wantsHome = lower.contains("হোম স্ক্রিন") || lower.contains("হোমে যাও") ||
+                lower.contains("হোম পেজে যাও") || lower.contains("home screen") ||
+                Regex("\\bgo\\s+home\\b").containsMatchIn(lower)
+            if (wantsHome) {
+                val reply = if (language == SathiLanguage.BN) {
+                    "জি বস, ফোনের হোম স্ক্রিনে নিয়ে যাচ্ছি।"
+                } else {
+                    "Taking you back to the home screen, Boss."
+                }
+                return SathiTurnResult(
+                    replyText = reply,
+                    mood = SathiMood.HAPPY,
+                    actionType = PhoneActionType.GO_HOME,
+                    actionParam = "home",
+                    secondaryParam = "",
+                    shouldSaveMemory = false,
+                    memoryCategory = MemoryCategory.NOTE,
+                    memoryTitle = "",
+                    memoryContent = ""
+                )
+            }
+            val wantsBack = lower.contains("ব্যাক যাও") || lower.contains("পেছনে যাও") ||
+                Regex("\\bgo\\s+back\\b").containsMatchIn(lower)
+            if (wantsBack) {
+                val reply = if (language == SathiLanguage.BN) {
+                    "জি বস, পেছনের স্ক্রিনে ফিরে যাচ্ছি।"
+                } else {
+                    "Going back now, Boss."
+                }
+                return SathiTurnResult(
+                    replyText = reply,
+                    mood = SathiMood.WARM,
+                    actionType = PhoneActionType.GO_BACK,
+                    actionParam = "back",
+                    secondaryParam = "",
+                    shouldSaveMemory = false,
+                    memoryCategory = MemoryCategory.NOTE,
+                    memoryTitle = "",
+                    memoryContent = ""
+                )
+            }
+            return null
+        }
+
+        fun detectMorningBriefing(
+            lower: String,
+            language: SathiLanguage
+        ): SathiTurnResult? {
+            val isBriefing = lower.contains("মর্নিং ব্রিফিং") || lower.contains("সকালের ব্রিফিং") ||
+                lower.contains("দিনের ব্রিফিং") || lower.contains("ডেইলি ব্রিফিং") ||
+                lower.contains("morning briefing") || lower.contains("daily briefing")
+            if (!isBriefing) return null
+            val reply = if (language == SathiLanguage.BN) {
+                "গুড মর্নিং বস! আপনার আজকের ব্রিফিং তৈরি করছি..."
+            } else {
+                "Preparing your morning briefing now, Boss..."
+            }
+            return SathiTurnResult(
+                replyText = reply,
+                mood = SathiMood.HAPPY,
+                actionType = PhoneActionType.MORNING_BRIEFING,
+                actionParam = "briefing",
+                secondaryParam = "",
+                shouldSaveMemory = false,
+                memoryCategory = MemoryCategory.NOTE,
+                memoryTitle = "",
+                memoryContent = ""
+            )
+        }
+
+        fun detectMultiTaskCommand(
+            text: String,
+            lower: String,
+            language: SathiLanguage
+        ): SathiTurnResult? {
+            if (lower.contains("কীভাবে") || lower.contains("কিভাবে") || lower.contains("how to")) return null
+            val isTaskTrigger = lower.contains("টাস্ক সেট") || lower.contains("টাস্ক অ্যাড") ||
+                lower.contains("টাস্ক যোগ") || lower.contains("কাজ সেট") || lower.contains("কাজ যোগ") ||
+                lower.contains("add task") || lower.contains("set task") ||
+                lower.contains("set two task") || lower.contains("set 2 task") ||
+                lower.contains("today task")
+            if (!isTaskTrigger) return null
+
+            val stripped = text
+                .replace(Regex("(একটা|দুইটা|তিনটা|দুটি|একটি)?\\s*(নতুন\\s*)?(টাস্ক|কাজ)\\s*(সেট|অ্যাড|যোগ)\\s*(করো|করে\\s*দাও|দাও)?", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("(ওইটাও|এটাও|সেটাও)\\s*(সেট|অ্যাড|যোগ)\\s*(করো|দাও)?"), " ")
+                .replace(Regex("\\b(add|set|create)\\s+(a|an|two|2|three|3)?\\s*(new\\s+)?tasks?\\b", RegexOption.IGNORE_CASE), " ")
+                .trim()
+
+            val segments = stripped
+                .split(Regex("[,;।\\n]+|\\s+(?:আর|এবং|and)\\s+", RegexOption.IGNORE_CASE))
+                .map { seg ->
+                    seg.replace(Regex("^(আর|এবং|আরেকটা|অন্যটা|তো|আচ্ছা)\\s+"), "")
+                        .replace(Regex("(সেট করো|অ্যাড করো|যোগ করো|দাও)$"), "")
+                        .trim()
+                }
+                .filter { it.length >= 3 }
+                .distinct()
+
+            val finalTasks = if (segments.isNotEmpty()) segments else listOf(text.trim())
+            val reply = if (language == SathiLanguage.BN) {
+                val nBn = toBengaliDigits(finalTasks.size.toString())
+                "জি বস! আপনার জন্য $nBn টি টাস্ক সেট করে দিয়েছি:\n" +
+                    finalTasks.mapIndexed { idx, t -> "• ${toBengaliDigits((idx + 1).toString())}. $t" }.joinToString("\n")
+            } else {
+                "Done Boss! Added ${finalTasks.size} task(s) to Today Tasks:\n" +
+                    finalTasks.mapIndexed { idx, t -> "• ${idx + 1}. $t" }.joinToString("\n")
+            }
+            return SathiTurnResult(
+                replyText = reply,
+                mood = SathiMood.HAPPY,
+                actionType = PhoneActionType.ADD_TASKS,
+                actionParam = finalTasks.joinToString("\n"),
+                secondaryParam = finalTasks.size.toString(),
+                shouldSaveMemory = false,
+                memoryCategory = MemoryCategory.NOTE,
+                memoryTitle = "",
+                memoryContent = ""
+            )
+        }
+
+        fun detectWhatsAppCall(
+            text: String,
+            lower: String,
+            language: SathiLanguage
+        ): SathiTurnResult? {
+            if (lower.contains("কীভাবে") || lower.contains("কিভাবে") || lower.contains("how to")) return null
+            val mentionsWhatsApp = lower.contains("whatsapp") || lower.contains("হোয়াটস") || lower.contains("হোয়াটস")
+            val mentionsCall = lower.contains("কল দাও") || lower.contains("কল করো") ||
+                lower.contains("ফোন দাও") || lower.contains("ফোন করো") ||
+                lower.contains("ভিডিও কল") || lower.contains("অডিও কল") ||
+                Regex("\\bcall\\b").containsMatchIn(lower)
+            if (!mentionsWhatsApp || !mentionsCall) return null
+
+            val isVideo = lower.contains("ভিডিও") || lower.contains("video")
+            val callMode = if (isVideo) "video" else "voice"
+            val callLabelBn = if (isVideo) "ভিডিও কল" else "ভয়েস কল"
+
+            val directBnMatch = Regex("([^\\s,।!?]{2,22})(?:-কে|কে)\\s+(?:একটু\\s+)?(?:ভিডিও\\s+|অডিও\\s+)?(?:কল|ফোন)").find(text)
+            val directEnMatch = Regex("\\bcall\\s+([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE).find(text)
+            val candidate = (directBnMatch?.groupValues?.getOrNull(1)
+                ?: directEnMatch?.groupValues?.getOrNull(1)
+                ?: extractFriendRecipient(text))
+                .replace(Regex("^(হোয়াটসঅ্যাপে|হোয়াটসঅ্যাপে|whatsapp)\\s*", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val invalidRecipients = setOf("একটা", "একটু", "ওকে", "তাকে", "ফোন", "কল", "whatsapp", "হোয়াটসঅ্যাপ", "হোয়াটসঅ্যাপ")
+            val recipient = if (candidate.lowercase() in invalidRecipients) "" else candidate
+
+            val reply = if (language == SathiLanguage.BN) {
+                if (recipient.isNotBlank()) {
+                    "জি বস, হোয়াটসঅ্যাপে $recipient-কে $callLabelBn দেওয়ার ব্যবস্থা করছি।"
+                } else {
+                    "জি বস, হোয়াটসঅ্যাপ খুলে $callLabelBn করার জন্য প্রস্তুত করছি।"
+                }
+            } else {
+                if (recipient.isNotBlank()) {
+                    "Opening WhatsApp to place a $callMode call to $recipient, Boss."
+                } else {
+                    "Opening WhatsApp for your $callMode call, Boss."
+                }
+            }
+            return SathiTurnResult(
+                replyText = reply,
+                mood = SathiMood.HAPPY,
+                actionType = PhoneActionType.WHATSAPP_CALL,
+                actionParam = "WhatsApp",
+                secondaryParam = callMode,
+                shouldSaveMemory = false,
+                memoryCategory = MemoryCategory.NOTE,
+                memoryTitle = "",
+                memoryContent = "",
+                recipientParam = recipient
+            )
         }
 
         fun wantsImmediateSend(text: String): Boolean {
@@ -1736,22 +2123,34 @@ class SathiAiService(
             lower: String,
             language: SathiLanguage
         ): SathiTurnResult? {
+            val wantsPlayAction = lower.contains("প্লে") || lower.contains("চালাও") || lower.contains("বাজাও") ||
+                Regex("\\bplay\\b").containsMatchIn(lower)
+            val mentionsSongOrMusic = lower.contains("সং") || lower.contains("গান") ||
+                lower.contains("song") || lower.contains("music")
             val mentionsYouTube = lower.contains("youtube") || lower.contains("ইউটিউব") ||
-                lower.contains("গান চালাও") || (lower.contains("ভিডিও") && lower.contains("চালাও"))
+                (mentionsSongOrMusic && wantsPlayAction) ||
+                (lower.contains("ভিডিও") && lower.contains("চালাও"))
             if (!mentionsYouTube) return null
 
             val isQuestionAboutYouTube = (lower.contains("কীভাবে") || lower.contains("কিভাবে") ||
                 lower.contains("মালিক কে") || lower.contains("সম্পর্কে") ||
                 lower.contains("how to ") || lower.contains("who owns")) &&
                 !lower.contains("খোলো") && !lower.contains("খুলো") && !lower.contains("চালাও") &&
-                !lower.contains("সার্চ") && !lower.contains("open") && !lower.contains("search")
+                !lower.contains("প্লে") && !lower.contains("সার্চ") && !lower.contains("open") &&
+                !lower.contains("search") && !Regex("\\bplay\\b").containsMatchIn(lower)
             if (isQuestionAboutYouTube) return null
+
+            // Mood / weather peaceful song mapping
+            val isPeacefulMoodSong = (lower.contains("পিসফুল") || lower.contains("peaceful") ||
+                lower.contains("রিলাক্স") || lower.contains("relaxing") ||
+                lower.contains("শান্ত") || lower.contains("ওয়েদার") || lower.contains("আবহাওয়া")) &&
+                mentionsSongOrMusic && wantsPlayAction
 
             // Cleanly separate pure "open YouTube" vs user's explicit search/play query
             var stripped = text
                 .replace(Regex("(youtube|open|launch|start|go\\s+to|search\\s+for|search|find|play|on\\s+youtube|in\\s+youtube|app)", RegexOption.IGNORE_CASE), " ")
                 .replace(Regex("(তুমি|আপনি|দয়া\\s*করে|দয়া\\s*করে|প্লিজ|আমার\\s*জন্য|একটু|একটা|গিয়ে|গিয়ে|দিয়ে|দিয়ে|ইউটিউবে|ইউটিউব|অ্যাপে|অ্যাপ)"), " ")
-                .replace(Regex("(খুলে\\s*দাও|খুলে\\s*দিন|খোলো|খুলো|চালু\\s*করো|অন\\s*করো|ঢোকো|ঢুকাও|ঢুকো|ঢোকাও|যাও|সার্চ\\s*করো|সার্চ\\s*দাও|খুঁজে\\s*দাও|খোঁজো|খোজো|চালাও|চালিয়ে\\s*দাও|চালিয়ে\\s*দাও|দাও|করো|এ)"), " ")
+                .replace(Regex("(প্লে\\s*করো\\s*তো|প্লে\\s*করো|প্লে|খুলে\\s*দাও|খুলে\\s*দিন|খোলো|খুলো|চালু\\s*করো|অন\\s*করো|ঢোকো|ঢুকাও|ঢুকো|ঢোকাও|যাও|সার্চ\\s*করো|সার্চ\\s*দাও|খুঁজে\\s*দাও|খোঁজো|খোজো|চালাও|চালিয়ে\\s*দাও|চালিয়ে\\s*দাও|দাও|করো|এ|তো)"), " ")
                 .replace(Regex("[?,।!\"']+"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
@@ -1759,7 +2158,11 @@ class SathiAiService(
             // Guard against leftover short Bengali pronouns/particles
             val nonSearchWords = setOf("আমি", "তুমি", "এ", "টা", "টি", "ও", "আর", "করে", "থেকে", "শুধু", "মাত্র")
             val tokens = stripped.split(" ").filter { it.isNotBlank() && it !in nonSearchWords }
-            val query = tokens.joinToString(" ").trim()
+            val query = if (isPeacefulMoodSong) {
+                "peaceful relaxing rain ambient song"
+            } else {
+                tokens.joinToString(" ").trim()
+            }
 
             return if (query.isEmpty()) {
                 SathiTurnResult(
@@ -1780,14 +2183,24 @@ class SathiAiService(
             } else {
                 SathiTurnResult(
                     replyText = if (language == SathiLanguage.BN) {
-                        "জি, ইউটিউবে '$query' খুঁজে/চালিয়ে দিচ্ছি।"
+                        if (isPeacefulMoodSong) {
+                            "চিন্তা কোরো না বস, আবহাওয়ার সাথে মানানসই একটি শান্তিপূর্ণ গান ইউটিউবে চালিয়ে দিচ্ছি!"
+                        } else if (wantsPlayAction) {
+                            "জি বস, ইউটিউবে '$query' খুঁজে চালিয়ে দিচ্ছি।"
+                        } else {
+                            "জি, ইউটিউবে '$query' খুঁজে/চালিয়ে দিচ্ছি।"
+                        }
                     } else {
-                        "Opening YouTube to search '$query'."
+                        if (isPeacefulMoodSong) {
+                            "Playing a peaceful, relaxing song for you on YouTube, Boss!"
+                        } else {
+                            "Opening YouTube to ${if (wantsPlayAction) "play" else "search"} '$query'."
+                        }
                     },
                     mood = SathiMood.HAPPY,
                     actionType = PhoneActionType.YOUTUBE,
                     actionParam = query,
-                    secondaryParam = "",
+                    secondaryParam = if (wantsPlayAction) "autoplay" else "",
                     shouldSaveMemory = false,
                     memoryCategory = MemoryCategory.NOTE,
                     memoryTitle = "",
@@ -2375,6 +2788,35 @@ class SathiAiService(
                     if (ch in '0'..'9') append(bnDigits[ch - '0']) else append(ch)
                 }
             }
+        }
+
+        internal val DEFAULT_GEMINI_MODELS = listOf(
+            "gemini-2.5-flash",
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite-preview",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-pro"
+        )
+
+        internal fun rankGeminiModelIds(models: List<String>): List<String> {
+            return models
+                .map { it.removePrefix("models/").trim() }
+                .filter { it.isNotBlank() && !it.startsWith("gemini-2.0-") && !it.startsWith("gemini-1.") }
+                .distinct()
+                .sortedByDescending { id ->
+                    val low = id.lowercase()
+                    var score = 0
+                    if (low.contains("3.1")) score += 400
+                    else if (low.contains("3.")) score += 320
+                    else if (low.contains("gemini-3")) score += 300
+                    else if (low.contains("2.5")) score += 240
+                    if (low.contains("flash")) score += 80
+                    if (low.contains("lite")) score -= 12
+                    if (low.contains("pro")) score += 20
+                    if (low.contains("latest")) score += 10
+                    if (low.contains("preview") || low.contains("exp")) score -= 8
+                    score
+                }
         }
     }
 }

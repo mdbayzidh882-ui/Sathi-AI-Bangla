@@ -90,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -755,13 +756,42 @@ fun SettingsAndPlanScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (language == SathiLanguage.BN) "নাম, ভাষা ও কণ্ঠস্বর" else "Profile, Language & Voice",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Switch(
+                            checked = localSettings.userProfileEnabled,
+                            onCheckedChange = { viewModel.setUserProfileEnabled(it) },
+                            modifier = Modifier.testTag("settings_user_profile_enable_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = if (language == SathiLanguage.BN) "নাম, ভাষা ও কণ্ঠস্বর" else "Profile, Language & Voice",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            text = if (language == SathiLanguage.BN) "ব্যাকগ্রাউন্ড আপডেট ও অটো-রান এনাবল" else "Enable Background Updates",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = localSettings.backgroundAssistantEnabled,
+                            onCheckedChange = { viewModel.setBackgroundAssistantEnabled(it) },
+                            modifier = Modifier.testTag("settings_background_enable_switch")
                         )
                     }
 
@@ -1111,28 +1141,46 @@ fun SettingsAndPlanScreen(
                     ) {
                         OutlinedButton(
                             onClick = { systemPromptInput = "" },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .weight(0.9f)
+                                .weight(0.95f)
                                 .testTag("settings_clear_prompt_button")
                         ) {
-                            Text(if (language == SathiLanguage.BN) "সব মুছুন" else "Clear")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "সব মুছুন" else "Clear",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = {
                                 systemPromptInput = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT
                                 viewModel.saveCustomSystemPrompt(SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT)
                             },
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(0.95f)
                         ) {
-                            Text(if (language == SathiLanguage.BN) "ডিফল্ট" else "Default")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "ডিফল্ট" else "Default",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Button(
                             onClick = { viewModel.saveCustomSystemPrompt(systemPromptInput) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1.1f)
                                 .testTag("settings_save_prompt_button")
                         ) {
-                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ" else "Save")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "সংরক্ষণ" else "Save",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1234,13 +1282,19 @@ fun SettingsAndPlanScreen(
                                     keyPasteNotice = if (language == SathiLanguage.BN) "চাবি পেস্ট হয়েছে! এখন সংরক্ষণ ও যাচাই চাপুন।" else "Key pasted! Tap Save & Verify."
                                 }
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(0.9f)
                                 .testTag("paste_gemini_key_button")
                         ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "পেস্ট" else "Paste",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Button(
                             onClick = {
@@ -1249,11 +1303,17 @@ fun SettingsAndPlanScreen(
                                 keyPasteNotice = null
                                 viewModel.saveAndVerifyGoogleApiKey(cleaned)
                             },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .weight(1.3f)
+                                .weight(1.45f)
                                 .testTag("save_gemini_key_button")
                         ) {
-                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও যাচাই" else "Save & Verify")
+                            Text(
+                                text = if (language == SathiLanguage.BN) "সংরক্ষণ ও যাচাই" else "Save & Verify",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (localSettings.customGeminiApiKey.isNotBlank()) {
                             OutlinedButton(
@@ -1261,9 +1321,16 @@ fun SettingsAndPlanScreen(
                                     geminiKeyInput = ""
                                     keyPasteNotice = null
                                     viewModel.saveAndVerifyGoogleApiKey("")
-                                }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.72f)
                             ) {
-                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear")
+                                Text(
+                                    text = if (language == SathiLanguage.BN) "মুছুন" else "Clear",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

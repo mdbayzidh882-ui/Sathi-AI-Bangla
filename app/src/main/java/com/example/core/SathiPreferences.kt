@@ -136,7 +136,13 @@ data class LocalSettingsState(
     val dailyStreakCount: Int = 1,
     val lastActiveDayEpoch: Long = 0L,
     val autoBackupEnabled: Boolean = false,
-    val lastBackupTimeMs: Long = 0L
+    val lastBackupTimeMs: Long = 0L,
+    val userProfileEnabled: Boolean = true,
+    val userTitle: String = "বস",
+    val userBio: String = "",
+    val backgroundAssistantEnabled: Boolean = true,
+    val animatedBackgroundEnabled: Boolean = true,
+    val lastBackgroundSyncMs: Long = 0L
 )
 
 class SathiPreferences(private val context: Context) {
@@ -177,6 +183,12 @@ class SathiPreferences(private val context: Context) {
         val LAST_ACTIVE_DAY_EPOCH = longPreferencesKey("last_active_day_epoch")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         val LAST_BACKUP_TIME_MS = longPreferencesKey("last_backup_time_ms")
+        val USER_PROFILE_ENABLED = booleanPreferencesKey("user_profile_enabled")
+        val USER_TITLE = stringPreferencesKey("user_title")
+        val USER_BIO = stringPreferencesKey("user_bio")
+        val BACKGROUND_ASSISTANT_ENABLED = booleanPreferencesKey("background_assistant_enabled")
+        val ANIMATED_BACKGROUND_ENABLED = booleanPreferencesKey("animated_background_enabled")
+        val LAST_BACKGROUND_SYNC_MS = longPreferencesKey("last_background_sync_ms")
     }
 
     val settingsFlow: Flow<LocalSettingsState> = context.sathiDataStore.data.map { prefs ->
@@ -233,7 +245,13 @@ class SathiPreferences(private val context: Context) {
             dailyStreakCount = (prefs[Keys.DAILY_STREAK_COUNT] ?: 1).coerceAtLeast(1),
             lastActiveDayEpoch = prefs[Keys.LAST_ACTIVE_DAY_EPOCH] ?: 0L,
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
-            lastBackupTimeMs = prefs[Keys.LAST_BACKUP_TIME_MS] ?: 0L
+            lastBackupTimeMs = prefs[Keys.LAST_BACKUP_TIME_MS] ?: 0L,
+            userProfileEnabled = prefs[Keys.USER_PROFILE_ENABLED] ?: true,
+            userTitle = prefs[Keys.USER_TITLE]?.takeIf { it.isNotBlank() } ?: "বস",
+            userBio = prefs[Keys.USER_BIO] ?: "",
+            backgroundAssistantEnabled = prefs[Keys.BACKGROUND_ASSISTANT_ENABLED] ?: true,
+            animatedBackgroundEnabled = prefs[Keys.ANIMATED_BACKGROUND_ENABLED] ?: true,
+            lastBackgroundSyncMs = prefs[Keys.LAST_BACKGROUND_SYNC_MS] ?: 0L
         )
     }
 
@@ -484,6 +502,38 @@ class SathiPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setUserProfileEnabled(enabled: Boolean) {
+        context.sathiDataStore.edit { prefs ->
+            prefs[Keys.USER_PROFILE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveUserProfileExtras(title: String, bio: String) {
+        context.sathiDataStore.edit { prefs ->
+            prefs[Keys.USER_TITLE] = title.trim().ifBlank { "বস" }
+            prefs[Keys.USER_BIO] = bio.trim()
+        }
+    }
+
+    suspend fun setBackgroundAssistantEnabled(enabled: Boolean) {
+        context.sathiDataStore.edit { prefs ->
+            prefs[Keys.BACKGROUND_ASSISTANT_ENABLED] = enabled
+            prefs[Keys.AUTO_VIRTUAL_WINDOW_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAnimatedBackgroundEnabled(enabled: Boolean) {
+        context.sathiDataStore.edit { prefs ->
+            prefs[Keys.ANIMATED_BACKGROUND_ENABLED] = enabled
+        }
+    }
+
+    suspend fun recordBackgroundSyncTimestamp(timestampMs: Long = System.currentTimeMillis()) {
+        context.sathiDataStore.edit { prefs ->
+            prefs[Keys.LAST_BACKGROUND_SYNC_MS] = timestampMs
+        }
+    }
+
     fun exportBackupJson(settings: LocalSettingsState): String {
         val root = org.json.JSONObject()
         root.put("version", 2)
@@ -511,6 +561,11 @@ class SathiPreferences(private val context: Context) {
         root.put("todayTasks", org.json.JSONArray(encodeTodayTasks(settings.todayTasks)))
         root.put("dailyStreakCount", settings.dailyStreakCount)
         root.put("customSystemPrompt", settings.customSystemPrompt)
+        root.put("userProfileEnabled", settings.userProfileEnabled)
+        root.put("userTitle", settings.userTitle)
+        root.put("userBio", settings.userBio)
+        root.put("backgroundAssistantEnabled", settings.backgroundAssistantEnabled)
+        root.put("animatedBackgroundEnabled", settings.animatedBackgroundEnabled)
         return root.toString(2)
     }
 
@@ -557,6 +612,17 @@ class SathiPreferences(private val context: Context) {
                 }
                 root.optString("customSystemPrompt").takeIf { it.isNotBlank() }?.let {
                     prefs[Keys.CUSTOM_SYSTEM_PROMPT] = it
+                }
+                if (root.has("userProfileEnabled")) {
+                    prefs[Keys.USER_PROFILE_ENABLED] = root.optBoolean("userProfileEnabled")
+                }
+                root.optString("userTitle").takeIf { it.isNotBlank() }?.let { prefs[Keys.USER_TITLE] = it }
+                if (root.has("userBio")) prefs[Keys.USER_BIO] = root.optString("userBio")
+                if (root.has("backgroundAssistantEnabled")) {
+                    prefs[Keys.BACKGROUND_ASSISTANT_ENABLED] = root.optBoolean("backgroundAssistantEnabled")
+                }
+                if (root.has("animatedBackgroundEnabled")) {
+                    prefs[Keys.ANIMATED_BACKGROUND_ENABLED] = root.optBoolean("animatedBackgroundEnabled")
                 }
                 prefs[Keys.LAST_BACKUP_TIME_MS] = System.currentTimeMillis()
             }

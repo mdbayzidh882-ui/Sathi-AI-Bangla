@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.model.LiveWeatherInfo
 import com.example.model.SathiLanguage
 import com.example.model.WebSource
 import java.net.URLEncoder
@@ -325,6 +326,47 @@ class WebSearchService {
             null
         }
     }
+
+    suspend fun fetchCurrentWeatherSnapshot(cityQuery: String = "Dhaka"): LiveWeatherInfo? =
+        withContext(Dispatchers.IO) {
+            try {
+                val resolved = resolveLocation(cityQuery)
+                val url = "https://api.open-meteo.com/v1/forecast" +
+                    "?latitude=${resolved.lat}&longitude=${resolved.lon}" +
+                    "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code" +
+                    "&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+                val req = Request.Builder().url(url).header("User-Agent", "SathiAndroidApp/1.0").build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext null
+                    val body = resp.body?.string() ?: return@withContext null
+                    val root = JSONObject(body)
+                    val current = root.optJSONObject("current") ?: return@withContext null
+                    val daily = root.optJSONObject("daily")
+                    val todayMax = daily?.optJSONArray("temperature_2m_max")?.optDouble(0, Double.NaN)
+                        ?.takeIf { !it.isNaN() }
+                    val todayMin = daily?.optJSONArray("temperature_2m_min")?.optDouble(0, Double.NaN)
+                        ?.takeIf { !it.isNaN() }
+                    val temp = current.optDouble("temperature_2m", Double.NaN)
+                    if (temp.isNaN()) return@withContext null
+                    val feels = current.optDouble("apparent_temperature", temp)
+                    val humidity = current.optInt("relative_humidity_2m", 0)
+                    val wCode = current.optInt("weather_code", 0)
+                    LiveWeatherInfo(
+                        cityDisplay = resolved.displayName.substringBefore("/").trim().ifBlank { resolved.displayName },
+                        tempCelsius = temp,
+                        feelsLikeCelsius = if (feels.isNaN()) temp else feels,
+                        tempMaxCelsius = todayMax,
+                        tempMinCelsius = todayMin,
+                        humidityPercent = humidity,
+                        conditionEn = weatherCodeToEn(wCode),
+                        conditionBn = weatherCodeToBn(wCode),
+                        weatherCode = wCode
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
 
     private data class ResolvedCity(val displayName: String, val lat: Double, val lon: Double)
 
