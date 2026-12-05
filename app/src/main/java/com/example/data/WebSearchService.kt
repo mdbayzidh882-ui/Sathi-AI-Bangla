@@ -7,8 +7,10 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -21,7 +23,11 @@ class WebSearchService {
             .build()
     }
 
-    suspend fun searchWeb(query: String, language: SathiLanguage): List<WebSource> =
+    suspend fun searchWeb(
+        query: String,
+        language: SathiLanguage,
+        searchApiKey: String = ""
+    ): List<WebSource> =
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
             if (trimmed.isEmpty()) return@withContext emptyList()
@@ -47,6 +53,15 @@ class WebSearchService {
             if (isCurrencyQuery(lower)) {
                 fetchExchangeRateSource(language)?.let { rateSource ->
                     return@withContext listOf(rateSource)
+                }
+            }
+
+            // 3b. Dedicated Search API Key (Serper / Tavily / Brave) for high-precision live Google results
+            val cleanSearchKey = sanitizeSearchApiKeyInput(searchApiKey)
+            if (cleanSearchKey.isNotBlank()) {
+                val apiHits = fetchWithSearchApiKey(trimmed, language, cleanSearchKey)
+                if (apiHits.isNotEmpty()) {
+                    return@withContext apiHits.take(5)
                 }
             }
 
@@ -112,6 +127,207 @@ class WebSearchService {
                 emptyList()
             }
         }
+
+    suspend fun verifySearchApiKey(
+        rawKey: String,
+        language: SathiLanguage = SathiLanguage.BN
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = sanitizeSearchApiKeyInput(rawKey)
+        if (cleanKey.isBlank() || cleanKey.length < 16 || cleanKey.any { it.isWhitespace() }) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    if (language == SathiLanguage.BN) {
+                        "সঠিক সার্চ API Key দিন (Serper / Tavily tvly-... / Brave BSA...)।"
+                    } else {
+                        "Please paste a valid Search API Key (Serper, Tavily tvly-..., or Brave BSA...)."
+                    }
+                )
+            )
+        }
+        try {
+            val outcome = probeSearchProvider(cleanKey, "Bangladesh today", language)
+            if (outcome.sources.isNotEmpty() || outcome.httpCode == 200) {
+                val providerLabel = when {
+                    cleanKey.startsWith("tvly-") -> "Tavily Search"
+                    cleanKey.startsWith("BSA") -> "Brave Search"
+                    else -> "Serper Google Search"
+                }
+                return@withContext Result.success(
+                    if (language == SathiLanguage.BN) {
+                        "$providerLabel API Key সংযুক্ত হয়েছে! এখন লাইভ ওয়েব সার্চ আরও দ্রুত ও নিখুঁত হবে।"
+                    } else {
+                        "$providerLabel API Key connected! Live web search is now upgraded."
+                    }
+                )
+            }
+            val code = outcome.httpCode
+            val detailSuffix = if (outcome.errorDetail.isNotBlank()) " (${outcome.errorDetail.take(100)})" else ""
+            val msg = when (code) {
+                401, 403 -> if (language == SathiLanguage.BN) {
+                    "সার্চ API Key-টি সঠিক নয় বা অনুমোদন নেই (HTTP $code)$detailSuffix।"
+                } else {
+                    "Search API Key rejected or unauthorized (HTTP $code)$detailSuffix."
+                }
+                429 -> if (language == SathiLanguage.BN) {
+                    "সার্চ API Key-এর কোটা সাময়িকভাবে শেষ (HTTP 429)।"
+                } else {
+                    "Search API quota exceeded (HTTP 429)."
+                }
+                else -> if (language == SathiLanguage.BN) {
+                    "সার্চ সার্ভারে সংযোগ করা যায়নি (HTTP $code)$detailSuffix।"
+                } else {
+                    "Could not reach Search API server (HTTP $code)$detailSuffix."
+                }
+            }
+            Result.failure(IllegalStateException(msg))
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    if (language == SathiLanguage.BN) {
+                        "নেটওয়ার্ক সমস্যার কারণে সার্চ চাবি যাচাই করা যায়নি—তবে সংরক্ষিত হয়েছে।"
+                    } else {
+                        "Network error while verifying Search key (${e.localizedMessage.orEmpty()}), saved locally."
+                    }
+                )
+            )
+        }
+    }
+
+    private data class SearchProbeOutcome(
+        val sources: List<WebSource> = emptyList(),
+        val httpCode: Int = 0,
+        val errorDetail: String = ""
+    )
+
+    private fun fetchWithSearchApiKey(
+        query: String,
+        language: SathiLanguage,
+        cleanKey: String
+    ): List<WebSource> = probeSearchProvider(cleanKey, query, language).sources
+
+    private fun probeSearchProvider(
+        cleanKey: String,
+        query: String,
+        language: SathiLanguage
+    ): SearchProbeOutcome {
+        return try {
+            when {
+                cleanKey.startsWith("tvly-") -> {
+                    val payload = JSONObject().apply {
+                        put("api_key", cleanKey)
+                        put("query", query.take(200))
+                        put("max_results", 5)
+                        put("include_answer", true)
+                    }
+                    val req = Request.Builder()
+                        .url("https://api.tavily.com/search")
+                        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                            return SearchProbeOutcome(httpCode = resp.code, errorDetail = detail)
+                        }
+                        val root = JSONObject(body)
+                        val list = mutableListOf<WebSource>()
+                        val answer = root.optString("answer").trim()
+                        if (answer.isNotBlank()) {
+                            list.add(WebSource("Tavily Summary", answer.take(360), "https://tavily.com/"))
+                        }
+                        val arr = root.optJSONArray("results")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val title = obj.optString("title").trim()
+                                val content = obj.optString("content").trim()
+                                val url = obj.optString("url").trim()
+                                if (title.isNotBlank() && url.startsWith("http")) {
+                                    list.add(WebSource(title, content.take(320), url))
+                                }
+                            }
+                        }
+                        SearchProbeOutcome(sources = list.take(5), httpCode = 200)
+                    }
+                }
+                cleanKey.startsWith("BSA") -> {
+                    val encoded = URLEncoder.encode(query.take(180), "UTF-8")
+                    val req = Request.Builder()
+                        .url("https://api.search.brave.com/res/v1/web/search?q=$encoded&count=5")
+                        .addHeader("Accept", "application/json")
+                        .addHeader("X-Subscription-Token", cleanKey)
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            return SearchProbeOutcome(httpCode = resp.code)
+                        }
+                        val resultsArr = JSONObject(body).optJSONObject("web")?.optJSONArray("results")
+                        val list = mutableListOf<WebSource>()
+                        if (resultsArr != null) {
+                            for (i in 0 until resultsArr.length()) {
+                                val obj = resultsArr.optJSONObject(i) ?: continue
+                                val title = obj.optString("title").trim()
+                                val desc = obj.optString("description").trim()
+                                val url = obj.optString("url").trim()
+                                if (title.isNotBlank() && url.startsWith("http")) {
+                                    list.add(WebSource(title, stripHtml(desc).take(320), url))
+                                }
+                            }
+                        }
+                        SearchProbeOutcome(sources = list.take(5), httpCode = 200)
+                    }
+                }
+                else -> {
+                    // Serper.dev Google Search API (default)
+                    val payload = JSONObject().apply {
+                        put("q", query.take(200))
+                        put("gl", "bd")
+                        put("hl", if (language == SathiLanguage.BN) "bn" else "en")
+                        put("num", 5)
+                    }
+                    val req = Request.Builder()
+                        .url("https://google.serper.dev/search")
+                        .addHeader("X-API-KEY", cleanKey)
+                        .addHeader("Content-Type", "application/json")
+                        .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            val msg = runCatching { JSONObject(body).optString("message") }.getOrDefault("")
+                            return SearchProbeOutcome(httpCode = resp.code, errorDetail = msg)
+                        }
+                        val root = JSONObject(body)
+                        val list = mutableListOf<WebSource>()
+                        root.optJSONObject("answerBox")?.let { ab ->
+                            val ans = ab.optString("answer").ifBlank { ab.optString("snippet") }.trim()
+                            val title = ab.optString("title").ifBlank { "Google Search Answer" }
+                            if (ans.isNotBlank()) {
+                                list.add(WebSource(title, ans.take(360), ab.optString("link").ifBlank { "https://www.google.com/" }))
+                            }
+                        }
+                        val organic = root.optJSONArray("organic")
+                        if (organic != null) {
+                            for (i in 0 until organic.length()) {
+                                val obj = organic.optJSONObject(i) ?: continue
+                                val title = obj.optString("title").trim()
+                                val snippet = obj.optString("snippet").trim()
+                                val link = obj.optString("link").trim()
+                                if (title.isNotBlank() && link.startsWith("http")) {
+                                    list.add(WebSource(title, snippet.take(320), link))
+                                }
+                            }
+                        }
+                        SearchProbeOutcome(sources = list.take(5), httpCode = 200)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            SearchProbeOutcome(errorDetail = e.localizedMessage.orEmpty())
+        }
+    }
 
     internal fun scoreRelevance(source: WebSource, tokens: List<String>): Int {
         if (tokens.isEmpty()) return 1
@@ -763,4 +979,12 @@ class WebSearchService {
         BdDistrictEntry("ঢাকা", "Dhaka / ঢাকা", 23.8103 to 90.4125),
         BdDistrictEntry("dhaka", "Dhaka / ঢাকা", 23.8103 to 90.4125)
     )
+
+    companion object {
+        fun sanitizeSearchApiKeyInput(raw: String): String {
+            val stripped = raw.replace(Regex("[\\s\\u200B-\\u200D\\uFEFF\"']+"), "").trim()
+            val knownToken = Regex("(?:tvly-|BSA|AIza)[0-9A-Za-z_\\-]{12,}").find(stripped)?.value
+            return knownToken ?: stripped
+        }
+    }
 }

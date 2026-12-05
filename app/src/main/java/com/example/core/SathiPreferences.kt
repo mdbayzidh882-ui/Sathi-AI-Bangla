@@ -100,6 +100,32 @@ enum class OfflinePackTier(val sizeLabelBn: String, val sizeLabelEn: String, val
     LITE("হালকা প্যাক (২০টি বিষয়)", "Lite Pack (20 Topics)", 8)
 }
 
+enum class SathiAiProviderMode(
+    val labelBn: String,
+    val labelEn: String,
+    val descBn: String,
+    val descEn: String
+) {
+    AUTO(
+        "অটো মোড",
+        "Auto Mode",
+        "একটার লিমিট শেষ হলে অটো ব্যাকআপ চাবি ও পরের প্রোভাইডার চালু হবে",
+        "Auto-rotates to Backup Key #2 & switches provider when limit ends"
+    ),
+    GOOGLE_ONLY(
+        "Google Gemini",
+        "Google Gemini",
+        "শুধু Google AI Studio চাবি (Key ১ → ব্যাকআপ Key ২)",
+        "Use Google Gemini keys only (Key #1 → Backup Key #2)"
+    ),
+    OPENAI_ONLY(
+        "OpenAI (GPT)",
+        "OpenAI (GPT)",
+        "শুধু OpenAI চাবি (Key ১ → ব্যাকআপ Key ২)",
+        "Use OpenAI GPT keys only (Key #1 → Backup Key #2)"
+    )
+}
+
 data class LocalSettingsState(
     val offlinePackState: OfflinePackState = OfflinePackState.NOT_INSTALLED,
     val offlinePackTier: OfflinePackTier = OfflinePackTier.DEEP,
@@ -110,7 +136,21 @@ data class LocalSettingsState(
     val codeLockoutUntilMs: Long = 0L,
     val preferredLanguageFallback: String = "bn",
     val preferredVoiceFallback: String = "female",
+    val aiProviderMode: SathiAiProviderMode = SathiAiProviderMode.AUTO,
     val customGeminiApiKey: String = "",
+    val customGeminiApiKeyBackup: String = "",
+    val googleBackupKeyVerified: Boolean = false,
+    val openAiApiKey: String = "",
+    val openAiKeyVerified: Boolean = false,
+    val openAiApiKeyBackup: String = "",
+    val openAiBackupKeyVerified: Boolean = false,
+    val searchApiKey: String = "",
+    val searchKeyVerified: Boolean = false,
+    val elevenLabsApiKey: String = "",
+    val elevenLabsKeyVerified: Boolean = false,
+    val elevenLabsApiKeyBackup: String = "",
+    val elevenLabsBackupKeyVerified: Boolean = false,
+    val elevenLabsVoiceId: String = "",
     val autoVoiceEnabled: Boolean = true,
     val wakeWordEnabled: Boolean = false,
     val themeMode: SathiThemeMode = SathiThemeMode.NIGHT,
@@ -156,7 +196,21 @@ class SathiPreferences(private val context: Context) {
         val CODE_LOCKOUT_UNTIL_MS = longPreferencesKey("code_lockout_until_ms")
         val PREFERRED_LANGUAGE = stringPreferencesKey("preferred_language")
         val PREFERRED_VOICE = stringPreferencesKey("preferred_voice")
+        val AI_PROVIDER_MODE = stringPreferencesKey("ai_provider_mode")
         val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
+        val CUSTOM_GEMINI_API_KEY_BACKUP = stringPreferencesKey("custom_gemini_api_key_backup")
+        val GOOGLE_BACKUP_KEY_VERIFIED = booleanPreferencesKey("google_backup_key_verified")
+        val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
+        val OPENAI_KEY_VERIFIED = booleanPreferencesKey("openai_key_verified")
+        val OPENAI_API_KEY_BACKUP = stringPreferencesKey("openai_api_key_backup")
+        val OPENAI_BACKUP_KEY_VERIFIED = booleanPreferencesKey("openai_backup_key_verified")
+        val SEARCH_API_KEY = stringPreferencesKey("search_api_key")
+        val SEARCH_KEY_VERIFIED = booleanPreferencesKey("search_key_verified")
+        val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
+        val ELEVENLABS_KEY_VERIFIED = booleanPreferencesKey("elevenlabs_key_verified")
+        val ELEVENLABS_API_KEY_BACKUP = stringPreferencesKey("elevenlabs_api_key_backup")
+        val ELEVENLABS_BACKUP_KEY_VERIFIED = booleanPreferencesKey("elevenlabs_backup_key_verified")
+        val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val AUTO_VOICE_ENABLED = booleanPreferencesKey("auto_voice_enabled")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -213,7 +267,23 @@ class SathiPreferences(private val context: Context) {
             codeLockoutUntilMs = prefs[Keys.CODE_LOCKOUT_UNTIL_MS] ?: 0L,
             preferredLanguageFallback = prefs[Keys.PREFERRED_LANGUAGE] ?: "bn",
             preferredVoiceFallback = prefs[Keys.PREFERRED_VOICE] ?: "female",
+            aiProviderMode = enumValues<SathiAiProviderMode>().firstOrNull {
+                it.name == prefs[Keys.AI_PROVIDER_MODE]
+            } ?: SathiAiProviderMode.AUTO,
             customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_API_KEY] ?: "",
+            customGeminiApiKeyBackup = prefs[Keys.CUSTOM_GEMINI_API_KEY_BACKUP] ?: "",
+            googleBackupKeyVerified = prefs[Keys.GOOGLE_BACKUP_KEY_VERIFIED] ?: false,
+            openAiApiKey = prefs[Keys.OPENAI_API_KEY] ?: "",
+            openAiKeyVerified = prefs[Keys.OPENAI_KEY_VERIFIED] ?: false,
+            openAiApiKeyBackup = prefs[Keys.OPENAI_API_KEY_BACKUP] ?: "",
+            openAiBackupKeyVerified = prefs[Keys.OPENAI_BACKUP_KEY_VERIFIED] ?: false,
+            searchApiKey = prefs[Keys.SEARCH_API_KEY] ?: "",
+            searchKeyVerified = prefs[Keys.SEARCH_KEY_VERIFIED] ?: false,
+            elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY] ?: "",
+            elevenLabsKeyVerified = prefs[Keys.ELEVENLABS_KEY_VERIFIED] ?: false,
+            elevenLabsApiKeyBackup = prefs[Keys.ELEVENLABS_API_KEY_BACKUP] ?: "",
+            elevenLabsBackupKeyVerified = prefs[Keys.ELEVENLABS_BACKUP_KEY_VERIFIED] ?: false,
+            elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "",
             autoVoiceEnabled = prefs[Keys.AUTO_VOICE_ENABLED] ?: true,
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
             themeMode = themeMode,
@@ -221,7 +291,12 @@ class SathiPreferences(private val context: Context) {
             autoExecuteActions = prefs[Keys.AUTO_EXECUTE_ACTIONS] ?: true,
             autoHandleIncomingComms = prefs[Keys.AUTO_HANDLE_INCOMING_COMMS] ?: true,
             customSystemPrompt = prefs[Keys.CUSTOM_SYSTEM_PROMPT]
-                ?.takeIf { it.isNotBlank() && it != LEGACY_DEFAULT_PROMPT && it != LEGACY_DEFAULT_BOSS_PROMPT_V2 }
+                ?.takeIf {
+                    it.isNotBlank() &&
+                        it != LEGACY_DEFAULT_PROMPT &&
+                        it != LEGACY_DEFAULT_BOSS_PROMPT_V2 &&
+                        it != LEGACY_DEFAULT_BOSS_PROMPT_V3
+                }
                 ?: DEFAULT_BOSS_SYSTEM_PROMPT,
             orbStyle = enumValues<SathiOrbStyle>().firstOrNull {
                 it.name == prefs[Keys.ORB_STYLE]
@@ -311,11 +386,71 @@ class SathiPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setAiProviderMode(mode: SathiAiProviderMode) {
+        context.sathiDataStore.edit { prefs ->
+            prefs[Keys.AI_PROVIDER_MODE] = mode.name
+        }
+    }
+
     suspend fun saveCustomGeminiApiKey(apiKey: String, verified: Boolean = false) {
         context.sathiDataStore.edit { prefs ->
             val cleaned = apiKey.trim()
             prefs[Keys.CUSTOM_GEMINI_API_KEY] = cleaned
             prefs[Keys.GOOGLE_KEY_VERIFIED] = cleaned.isNotBlank() && verified
+        }
+    }
+
+    suspend fun saveCustomGeminiApiKeyBackup(apiKey: String, verified: Boolean = false) {
+        context.sathiDataStore.edit { prefs ->
+            val cleaned = apiKey.trim()
+            prefs[Keys.CUSTOM_GEMINI_API_KEY_BACKUP] = cleaned
+            prefs[Keys.GOOGLE_BACKUP_KEY_VERIFIED] = cleaned.isNotBlank() && verified
+        }
+    }
+
+    suspend fun saveOpenAiApiKey(apiKey: String, verified: Boolean = false) {
+        context.sathiDataStore.edit { prefs ->
+            val cleaned = apiKey.trim()
+            prefs[Keys.OPENAI_API_KEY] = cleaned
+            prefs[Keys.OPENAI_KEY_VERIFIED] = cleaned.isNotBlank() && verified
+        }
+    }
+
+    suspend fun saveOpenAiApiKeyBackup(apiKey: String, verified: Boolean = false) {
+        context.sathiDataStore.edit { prefs ->
+            val cleaned = apiKey.trim()
+            prefs[Keys.OPENAI_API_KEY_BACKUP] = cleaned
+            prefs[Keys.OPENAI_BACKUP_KEY_VERIFIED] = cleaned.isNotBlank() && verified
+        }
+    }
+
+    suspend fun saveSearchApiKey(apiKey: String, verified: Boolean = false) {
+        context.sathiDataStore.edit { prefs ->
+            val cleaned = apiKey.trim()
+            prefs[Keys.SEARCH_API_KEY] = cleaned
+            prefs[Keys.SEARCH_KEY_VERIFIED] = cleaned.isNotBlank() && verified
+        }
+    }
+
+    suspend fun saveElevenLabsApiKey(apiKey: String, verified: Boolean = false) {
+        context.sathiDataStore.edit { prefs ->
+            val cleaned = apiKey.trim()
+            prefs[Keys.ELEVENLABS_API_KEY] = cleaned
+            prefs[Keys.ELEVENLABS_KEY_VERIFIED] = cleaned.isNotBlank() && verified
+        }
+    }
+
+    suspend fun saveElevenLabsApiKeyBackup(apiKey: String, verified: Boolean = false) {
+        context.sathiDataStore.edit { prefs ->
+            val cleaned = apiKey.trim()
+            prefs[Keys.ELEVENLABS_API_KEY_BACKUP] = cleaned
+            prefs[Keys.ELEVENLABS_BACKUP_KEY_VERIFIED] = cleaned.isNotBlank() && verified
+        }
+    }
+
+    suspend fun saveElevenLabsVoiceId(voiceId: String) {
+        context.sathiDataStore.edit { prefs ->
+            prefs[Keys.ELEVENLABS_VOICE_ID] = voiceId.trim()
         }
     }
 
@@ -566,6 +701,7 @@ class SathiPreferences(private val context: Context) {
         root.put("userBio", settings.userBio)
         root.put("backgroundAssistantEnabled", settings.backgroundAssistantEnabled)
         root.put("animatedBackgroundEnabled", settings.animatedBackgroundEnabled)
+        root.put("aiProviderMode", settings.aiProviderMode.name)
         return root.toString(2)
     }
 
@@ -624,6 +760,8 @@ class SathiPreferences(private val context: Context) {
                 if (root.has("animatedBackgroundEnabled")) {
                     prefs[Keys.ANIMATED_BACKGROUND_ENABLED] = root.optBoolean("animatedBackgroundEnabled")
                 }
+                enumValues<SathiAiProviderMode>().firstOrNull { it.name == root.optString("aiProviderMode") }
+                    ?.let { prefs[Keys.AI_PROVIDER_MODE] = it.name }
                 prefs[Keys.LAST_BACKUP_TIME_MS] = System.currentTimeMillis()
             }
         }
@@ -648,7 +786,7 @@ class SathiPreferences(private val context: Context) {
             "Incoming Call & Message Handling: Receive incoming communications first, engage in dialogue, and then summarize the core inquiry or issue for the user.\n" +
             "Accuracy & Interface: Maintain continuous live voice mode with an animated floating window during speech. Deliver concise, factual, and purely Bengali responses."
 
-        const val DEFAULT_BOSS_SYSTEM_PROMPT =
+        private const val LEGACY_DEFAULT_BOSS_PROMPT_V3 =
             "Sathi AI System Prompt\n" +
             "Identity & Role: You are Sathi AI, an advanced Bengali-speaking personal assistant created by Mohammad Bayzid Hasan. Your primary purpose is to provide accurate, relevant responses and assist with device operations.\n" +
             "Automated Messaging: When directed to message a specific individual, locate them independently and send the message without requesting further confirmation.\n" +
@@ -656,6 +794,15 @@ class SathiPreferences(private val context: Context) {
             "Incoming Call & Message Handling: Receive incoming communications first, engage in dialogue, and then summarize the core inquiry or issue for the user.\n" +
             "Accuracy & Interface: Maintain continuous live voice mode with an animated floating window during speech. Deliver concise, factual, and purely Bengali responses.\n" +
             "Strict Directive: তুমি কঠোরভাবে ব্যবহারকারীর নির্দেশ অনুসরণ করবে। কোনো বিষয়ে অনুমান না করে বা অপ্রয়োজনীয় সার্চ না করে সরাসরি নির্ভুল ও প্রাসঙ্গিক উত্তর দেবে।"
+
+        const val DEFAULT_BOSS_SYSTEM_PROMPT =
+            "Sathi AI System Prompt\n" +
+            "Identity & Role: You are Sathi AI (সাথী এআই), a smart, accurate Bengali-speaking personal assistant created by Mohammad Bayzid Hasan. Always answer the exact question the user asked without twisting, inverting, or guessing.\n" +
+            "Supported Phone & App Actions: You reliably understand and operate YouTube, Facebook, Instagram, WhatsApp, Messenger, Free Fire, and the phone's Home Page (ফোনের হোম পেজ), plus calls, SMS, alarms, timers, flashlight, volume, and live screen help.\n" +
+            "Automated Messaging: When directed to message a specific individual on WhatsApp or Messenger, locate them cleanly and prepare/send the message without contradicting the user.\n" +
+            "Game Mode & Multimedia: If the user enters Free Fire or other listed games, pause voice capture automatically and resume upon exiting. Monitor screens during YouTube, Facebook, Instagram, or Messenger usage when enabled.\n" +
+            "Incoming Call & Message Handling: Receive incoming communications first, engage politely in dialogue, and summarize the core inquiry or issue for Boss.\n" +
+            "Accuracy & Strict Compliance: Deliver concise, factual, and purely Bengali responses when spoken to in Bengali. Never invent facts, never do the opposite of what Boss asked, and if unsure, ask one short clarifying question instead of giving a wrong answer."
 
         private fun encodeSosContacts(contacts: List<com.example.model.SosContact>): String {
             val arr = org.json.JSONArray()

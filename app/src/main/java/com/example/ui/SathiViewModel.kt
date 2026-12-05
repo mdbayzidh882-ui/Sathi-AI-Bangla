@@ -20,6 +20,7 @@ import com.example.core.LocalSettingsState
 import com.example.core.NetworkMonitor
 import com.example.core.OfflinePackState
 import com.example.core.OfflinePackTier
+import com.example.core.SathiAiProviderMode
 import com.example.core.SathiAnimationStyle
 import com.example.core.SathiColorTheme
 import com.example.core.SathiOrbStyle
@@ -167,6 +168,24 @@ class SathiViewModel(
     private val _googleKeyCheckState = MutableStateFlow<GoogleKeyCheckState>(GoogleKeyCheckState.Idle)
     val googleKeyCheckState: StateFlow<GoogleKeyCheckState> = _googleKeyCheckState.asStateFlow()
 
+    private val _googleBackupKeyCheckState = MutableStateFlow<GoogleKeyCheckState>(GoogleKeyCheckState.Idle)
+    val googleBackupKeyCheckState: StateFlow<GoogleKeyCheckState> = _googleBackupKeyCheckState.asStateFlow()
+
+    private val _openAiKeyCheckState = MutableStateFlow<GoogleKeyCheckState>(GoogleKeyCheckState.Idle)
+    val openAiKeyCheckState: StateFlow<GoogleKeyCheckState> = _openAiKeyCheckState.asStateFlow()
+
+    private val _openAiBackupKeyCheckState = MutableStateFlow<GoogleKeyCheckState>(GoogleKeyCheckState.Idle)
+    val openAiBackupKeyCheckState: StateFlow<GoogleKeyCheckState> = _openAiBackupKeyCheckState.asStateFlow()
+
+    private val _searchKeyCheckState = MutableStateFlow<GoogleKeyCheckState>(GoogleKeyCheckState.Idle)
+    val searchKeyCheckState: StateFlow<GoogleKeyCheckState> = _searchKeyCheckState.asStateFlow()
+
+    private val _elevenLabsKeyCheckState = MutableStateFlow<GoogleKeyCheckState>(GoogleKeyCheckState.Idle)
+    val elevenLabsKeyCheckState: StateFlow<GoogleKeyCheckState> = _elevenLabsKeyCheckState.asStateFlow()
+
+    private val _elevenLabsBackupKeyCheckState = MutableStateFlow<GoogleKeyCheckState>(GoogleKeyCheckState.Idle)
+    val elevenLabsBackupKeyCheckState: StateFlow<GoogleKeyCheckState> = _elevenLabsBackupKeyCheckState.asStateFlow()
+
     private val _studioLoading = MutableStateFlow(false)
     val studioLoading: StateFlow<Boolean> = _studioLoading.asStateFlow()
 
@@ -243,6 +262,9 @@ class SathiViewModel(
                 preferences.settingsFlow.collect { settings ->
                     voiceController.setAutoVoiceEnabled(settings.autoVoiceEnabled)
                     voiceController.setStartEndSoundsEnabled(settings.startEndSoundsEnabled)
+                    voiceController.setElevenLabsApiKey(settings.elevenLabsApiKey)
+                    voiceController.setElevenLabsBackupApiKey(settings.elevenLabsApiKeyBackup)
+                    voiceController.setElevenLabsVoiceId(settings.elevenLabsVoiceId)
                     SathiScreenReaderService.configuredScrollLimit = settings.scrollLimit
                     SathiScreenReaderService.stopOnUserTouchEnabled = settings.stopOnUserTouch
                     SathiQuickNotificationHelper.syncNotification(
@@ -629,6 +651,20 @@ class SathiViewModel(
         }
     }
 
+    fun setAiProviderMode(mode: SathiAiProviderMode) {
+        viewModelScope.launch {
+            preferences.setAiProviderMode(mode)
+            val lang = currentLanguage()
+            _bannerState.value = UiBannerState.Info(
+                if (lang == SathiLanguage.BN) {
+                    "এআই মোড পরিবর্তন হয়েছে: ${mode.labelBn}"
+                } else {
+                    "AI Mode switched to: ${mode.labelEn}"
+                }
+            )
+        }
+    }
+
     fun saveAndVerifyGoogleApiKey(rawKey: String) {
         viewModelScope.launch {
             val cleaned = SathiAiService.sanitizeApiKeyInput(rawKey)
@@ -637,10 +673,11 @@ class SathiViewModel(
                 preferences.saveCustomGeminiApiKey("", verified = false)
                 _googleKeyCheckState.value = GoogleKeyCheckState.Idle
                 _bannerState.value = UiBannerState.Info(
-                    if (lang == SathiLanguage.BN) "Google চাবি মুছে ফেলা হয়েছে।" else "Google key cleared."
+                    if (lang == SathiLanguage.BN) "Google চাবি #১ মুছে ফেলা হয়েছে।" else "Google Key #1 cleared."
                 )
                 return@launch
             }
+            aiService.clearKeyCooldown(cleaned)
             preferences.saveCustomGeminiApiKey(cleaned, verified = false)
             _googleKeyCheckState.value = GoogleKeyCheckState.Verifying
             val check = aiService.verifyGoogleApiKey(cleaned, lang)
@@ -664,6 +701,209 @@ class SathiViewModel(
                 _googleKeyCheckState.value = GoogleKeyCheckState.Failed(msg)
                 _bannerState.value = UiBannerState.Error(msg)
             }
+        }
+    }
+
+    fun saveAndVerifyGoogleBackupApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val cleaned = SathiAiService.sanitizeApiKeyInput(rawKey)
+            val lang = currentLanguage()
+            if (cleaned.isBlank()) {
+                preferences.saveCustomGeminiApiKeyBackup("", verified = false)
+                _googleBackupKeyCheckState.value = GoogleKeyCheckState.Idle
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "Google ব্যাকআপ চাবি #২ মুছে ফেলা হয়েছে।" else "Google Backup Key #2 cleared."
+                )
+                return@launch
+            }
+            aiService.clearKeyCooldown(cleaned)
+            preferences.saveCustomGeminiApiKeyBackup(cleaned, verified = false)
+            _googleBackupKeyCheckState.value = GoogleKeyCheckState.Verifying
+            val check = aiService.verifyGoogleApiKey(cleaned, lang)
+            check.onSuccess { msg ->
+                preferences.saveCustomGeminiApiKeyBackup(cleaned, verified = true)
+                _googleBackupKeyCheckState.value = GoogleKeyCheckState.Connected(msg)
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "Google ব্যাকআপ চাবি #২ প্রস্তুত: $msg" else "Google Backup Key #2 ready: $msg"
+                )
+            }.onFailure { err ->
+                preferences.saveCustomGeminiApiKeyBackup(cleaned, verified = false)
+                val msg = err.localizedMessage ?: if (lang == SathiLanguage.BN) "Google ব্যাকআপ চাবি যাচাই করা যায়নি।" else "Google Backup Key #2 verification failed."
+                _googleBackupKeyCheckState.value = GoogleKeyCheckState.Failed(msg)
+                _bannerState.value = UiBannerState.Error(msg)
+            }
+        }
+    }
+
+    fun saveAndVerifyOpenAiApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val cleaned = SathiAiService.sanitizeOpenAiKeyInput(rawKey)
+            val lang = currentLanguage()
+            if (cleaned.isBlank()) {
+                preferences.saveOpenAiApiKey("", verified = false)
+                _openAiKeyCheckState.value = GoogleKeyCheckState.Idle
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "OpenAI চাবি #১ মুছে ফেলা হয়েছে।" else "OpenAI Key #1 cleared."
+                )
+                return@launch
+            }
+            aiService.clearKeyCooldown(cleaned)
+            preferences.saveOpenAiApiKey(cleaned, verified = false)
+            _openAiKeyCheckState.value = GoogleKeyCheckState.Verifying
+            val check = aiService.verifyOpenAiApiKey(cleaned, lang)
+            check.onSuccess { msg ->
+                preferences.saveOpenAiApiKey(cleaned, verified = true)
+                _openAiKeyCheckState.value = GoogleKeyCheckState.Connected(msg)
+                _bannerState.value = UiBannerState.Info(msg)
+            }.onFailure { err ->
+                preferences.saveOpenAiApiKey(cleaned, verified = false)
+                val msg = err.localizedMessage ?: if (lang == SathiLanguage.BN) "OpenAI চাবি যাচাই করা যায়নি।" else "OpenAI key verification failed."
+                _openAiKeyCheckState.value = GoogleKeyCheckState.Failed(msg)
+                _bannerState.value = UiBannerState.Error(msg)
+            }
+        }
+    }
+
+    fun saveAndVerifyOpenAiBackupApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val cleaned = SathiAiService.sanitizeOpenAiKeyInput(rawKey)
+            val lang = currentLanguage()
+            if (cleaned.isBlank()) {
+                preferences.saveOpenAiApiKeyBackup("", verified = false)
+                _openAiBackupKeyCheckState.value = GoogleKeyCheckState.Idle
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "OpenAI ব্যাকআপ চাবি #২ মুছে ফেলা হয়েছে।" else "OpenAI Backup Key #2 cleared."
+                )
+                return@launch
+            }
+            aiService.clearKeyCooldown(cleaned)
+            preferences.saveOpenAiApiKeyBackup(cleaned, verified = false)
+            _openAiBackupKeyCheckState.value = GoogleKeyCheckState.Verifying
+            val check = aiService.verifyOpenAiApiKey(cleaned, lang)
+            check.onSuccess { msg ->
+                preferences.saveOpenAiApiKeyBackup(cleaned, verified = true)
+                _openAiBackupKeyCheckState.value = GoogleKeyCheckState.Connected(msg)
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "OpenAI ব্যাকআপ চাবি #২ প্রস্তুত: $msg" else "OpenAI Backup Key #2 ready: $msg"
+                )
+            }.onFailure { err ->
+                preferences.saveOpenAiApiKeyBackup(cleaned, verified = false)
+                val msg = err.localizedMessage ?: if (lang == SathiLanguage.BN) "OpenAI ব্যাকআপ চাবি যাচাই করা যায়নি।" else "OpenAI Backup Key #2 verification failed."
+                _openAiBackupKeyCheckState.value = GoogleKeyCheckState.Failed(msg)
+                _bannerState.value = UiBannerState.Error(msg)
+            }
+        }
+    }
+
+    fun saveAndVerifySearchApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val cleaned = WebSearchService.sanitizeSearchApiKeyInput(rawKey)
+            val lang = currentLanguage()
+            if (cleaned.isBlank()) {
+                preferences.saveSearchApiKey("", verified = false)
+                _searchKeyCheckState.value = GoogleKeyCheckState.Idle
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "সার্চ API Key মুছে ফেলা হয়েছে।" else "Search API key cleared."
+                )
+                return@launch
+            }
+            preferences.saveSearchApiKey(cleaned, verified = false)
+            _searchKeyCheckState.value = GoogleKeyCheckState.Verifying
+            val check = webSearchService.verifySearchApiKey(cleaned, lang)
+            check.onSuccess { msg ->
+                preferences.saveSearchApiKey(cleaned, verified = true)
+                _searchKeyCheckState.value = GoogleKeyCheckState.Connected(msg)
+                _bannerState.value = UiBannerState.Info(msg)
+            }.onFailure { err ->
+                preferences.saveSearchApiKey(cleaned, verified = false)
+                val msg = err.localizedMessage ?: if (lang == SathiLanguage.BN) "সার্চ API Key যাচাই করা যায়নি।" else "Search API key verification failed."
+                _searchKeyCheckState.value = GoogleKeyCheckState.Failed(msg)
+                _bannerState.value = UiBannerState.Error(msg)
+            }
+        }
+    }
+
+    fun saveAndVerifyElevenLabsApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val cleaned = SathiAiService.sanitizeElevenLabsKeyInput(rawKey)
+            val lang = currentLanguage()
+            if (cleaned.isBlank()) {
+                preferences.saveElevenLabsApiKey("", verified = false)
+                voiceController.setElevenLabsApiKey("")
+                _elevenLabsKeyCheckState.value = GoogleKeyCheckState.Idle
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "ElevenLabs চাবি #১ মুছে ফেলা হয়েছে।" else "ElevenLabs Key #1 cleared."
+                )
+                return@launch
+            }
+            preferences.saveElevenLabsApiKey(cleaned, verified = false)
+            voiceController.setElevenLabsApiKey(cleaned)
+            _elevenLabsKeyCheckState.value = GoogleKeyCheckState.Verifying
+            val check = aiService.verifyElevenLabsApiKey(cleaned, lang)
+            check.onSuccess { msg ->
+                preferences.saveElevenLabsApiKey(cleaned, verified = true)
+                preferences.setAutoVoiceEnabled(true)
+                voiceController.setAutoVoiceEnabled(true)
+                voiceController.setElevenLabsApiKey(cleaned)
+                _elevenLabsKeyCheckState.value = GoogleKeyCheckState.Connected(msg)
+                _bannerState.value = UiBannerState.Info(msg)
+            }.onFailure { err ->
+                preferences.saveElevenLabsApiKey(cleaned, verified = false)
+                val msg = err.localizedMessage ?: if (lang == SathiLanguage.BN) "ElevenLabs চাবি যাচাই করা যায়নি।" else "ElevenLabs key verification failed."
+                _elevenLabsKeyCheckState.value = GoogleKeyCheckState.Failed(msg)
+                _bannerState.value = UiBannerState.Error(msg)
+            }
+        }
+    }
+
+    fun saveAndVerifyElevenLabsBackupApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val cleaned = SathiAiService.sanitizeElevenLabsKeyInput(rawKey)
+            val lang = currentLanguage()
+            if (cleaned.isBlank()) {
+                preferences.saveElevenLabsApiKeyBackup("", verified = false)
+                voiceController.setElevenLabsBackupApiKey("")
+                _elevenLabsBackupKeyCheckState.value = GoogleKeyCheckState.Idle
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "ElevenLabs ব্যাকআপ চাবি #২ মুছে ফেলা হয়েছে।" else "ElevenLabs Backup Key #2 cleared."
+                )
+                return@launch
+            }
+            preferences.saveElevenLabsApiKeyBackup(cleaned, verified = false)
+            voiceController.setElevenLabsBackupApiKey(cleaned)
+            _elevenLabsBackupKeyCheckState.value = GoogleKeyCheckState.Verifying
+            val check = aiService.verifyElevenLabsApiKey(cleaned, lang)
+            check.onSuccess { msg ->
+                preferences.saveElevenLabsApiKeyBackup(cleaned, verified = true)
+                preferences.setAutoVoiceEnabled(true)
+                voiceController.setAutoVoiceEnabled(true)
+                voiceController.setElevenLabsBackupApiKey(cleaned)
+                _elevenLabsBackupKeyCheckState.value = GoogleKeyCheckState.Connected(msg)
+                _bannerState.value = UiBannerState.Info(
+                    if (lang == SathiLanguage.BN) "ElevenLabs ব্যাকআপ চাবি #২ প্রস্তুত: $msg" else "ElevenLabs Backup Key #2 ready: $msg"
+                )
+            }.onFailure { err ->
+                preferences.saveElevenLabsApiKeyBackup(cleaned, verified = false)
+                val msg = err.localizedMessage ?: if (lang == SathiLanguage.BN) "ElevenLabs ব্যাকআপ চাবি যাচাই করা যায়নি।" else "ElevenLabs Backup Key #2 verification failed."
+                _elevenLabsBackupKeyCheckState.value = GoogleKeyCheckState.Failed(msg)
+                _bannerState.value = UiBannerState.Error(msg)
+            }
+        }
+    }
+
+    fun saveElevenLabsVoiceId(rawVoiceId: String) {
+        viewModelScope.launch {
+            val cleaned = rawVoiceId.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(48)
+            preferences.saveElevenLabsVoiceId(cleaned)
+            voiceController.setElevenLabsVoiceId(cleaned)
+            val lang = currentLanguage()
+            _bannerState.value = UiBannerState.Info(
+                if (cleaned.isBlank()) {
+                    if (lang == SathiLanguage.BN) "ElevenLabs ভয়েস অটো মোডে সেট হয়েছে।" else "ElevenLabs voice set to Auto."
+                } else {
+                    if (lang == SathiLanguage.BN) "ElevenLabs Voice ID সংরক্ষিত হয়েছে!" else "ElevenLabs Voice ID saved!"
+                }
+            )
         }
     }
 
@@ -749,7 +989,9 @@ class SathiViewModel(
     fun analyzeHomePhoto(bitmap: Bitmap, question: String) {
         val lang = currentLanguage()
         val voice = currentVoice()
-        val apiKey = localSettings.value.customGeminiApiKey
+        val settingsSnap = localSettings.value
+        val apiKey = settingsSnap.customGeminiApiKey
+        val openAiKey = settingsSnap.openAiApiKey
         val promptLabel = question.trim().ifBlank {
             if (lang == SathiLanguage.BN) "এই ছবিটি বিশ্লেষণ করো" else "Analyze this photo"
         }
@@ -772,7 +1014,17 @@ class SathiViewModel(
             try {
                 val sid = ensureActiveSessionWithTitle(promptLabel)
                 repository.upsertChatMessage(currentUserId, sid, userMsg)
-                val res = aiService.analyzeImage(bitmap, question, lang, isScreenCapture = false, apiKey = apiKey)
+                val res = aiService.analyzeImage(
+                    bitmap = bitmap,
+                    question = question,
+                    language = lang,
+                    isScreenCapture = false,
+                    apiKey = apiKey,
+                    openAiApiKey = openAiKey,
+                    aiProviderMode = settingsSnap.aiProviderMode,
+                    geminiBackupApiKey = settingsSnap.customGeminiApiKeyBackup,
+                    openAiBackupApiKey = settingsSnap.openAiApiKeyBackup
+                )
                 val reply = res.getOrElse {
                     if (lang == SathiLanguage.BN) "ছবিটি বিশ্লেষণ করা যায়নি।" else "Could not analyze photo."
                 }
@@ -833,6 +1085,7 @@ class SathiViewModel(
                 val sid = ensureActiveSessionWithTitle(promptLabel)
                 repository.upsertChatMessage(currentUserId, sid, userMsg)
 
+                val settingsSnap = localSettings.value
                 val reply = if (frame != null) {
                     aiService.analyzeImage(
                         bitmap = frame,
@@ -840,7 +1093,11 @@ class SathiViewModel(
                         language = lang,
                         isScreenCapture = true,
                         apiKey = apiKey,
-                        screenTextContext = screenContext
+                        screenTextContext = screenContext,
+                        openAiApiKey = settingsSnap.openAiApiKey,
+                        aiProviderMode = settingsSnap.aiProviderMode,
+                        geminiBackupApiKey = settingsSnap.customGeminiApiKeyBackup,
+                        openAiBackupApiKey = settingsSnap.openAiApiKeyBackup
                     ).getOrElse {
                         if (lang == SathiLanguage.BN) "স্ক্রিনটি বিশ্লেষণ করা যায়নি।" else "Could not analyze screen."
                     }
@@ -987,7 +1244,11 @@ class SathiViewModel(
                             language = lang,
                             isScreenCapture = true,
                             apiKey = settings.customGeminiApiKey,
-                            screenTextContext = screenContext
+                            screenTextContext = screenContext,
+                            openAiApiKey = settings.openAiApiKey,
+                            aiProviderMode = settings.aiProviderMode,
+                            geminiBackupApiKey = settings.customGeminiApiKeyBackup,
+                            openAiBackupApiKey = settings.openAiApiKeyBackup
                         ).getOrElse {
                             if (lang == SathiLanguage.BN) "স্ক্রিনটি পড়া যায়নি বস।" else "Could not read screen, Boss."
                         }
@@ -1055,7 +1316,11 @@ class SathiViewModel(
                     batteryPercent = liveBattery,
                     userProfileEnabled = settings.userProfileEnabled,
                     userTitle = settings.userTitle,
-                    userBio = settings.userBio
+                    userBio = settings.userBio,
+                    openAiApiKey = settings.openAiApiKey,
+                    aiProviderMode = settings.aiProviderMode,
+                    geminiBackupApiKey = settings.customGeminiApiKeyBackup,
+                    openAiBackupApiKey = settings.openAiApiKeyBackup
                 )
 
                 val turn = initialResult.getOrElse { err ->
@@ -1067,7 +1332,7 @@ class SathiViewModel(
                 // If AI requests live web search, fetch real HTTPS sources and summarize
                 if (turn.actionType == PhoneActionType.WEB_SEARCH) {
                     val searchQuery = turn.actionParam.ifBlank { text }
-                    val sources = webSearchService.searchWeb(searchQuery, lang)
+                    val sources = webSearchService.searchWeb(searchQuery, lang, settings.searchApiKey)
                     if (sources.isNotEmpty()) {
                         val groundedResult = aiService.generateCompanionReply(
                             userMessage = text,
@@ -1083,7 +1348,11 @@ class SathiViewModel(
                             batteryPercent = liveBattery,
                             userProfileEnabled = settings.userProfileEnabled,
                             userTitle = settings.userTitle,
-                            userBio = settings.userBio
+                            userBio = settings.userBio,
+                            openAiApiKey = settings.openAiApiKey,
+                            aiProviderMode = settings.aiProviderMode,
+                            geminiBackupApiKey = settings.customGeminiApiKeyBackup,
+                            openAiBackupApiKey = settings.openAiApiKeyBackup
                         ).getOrElse { turn }
                         handleTurnOutput(groundedResult, sources, isOffline = false, speakReply = speakReply, lang = lang, voice = voice, sessionId = sid, rawUserText = text)
                     } else {
@@ -1181,7 +1450,9 @@ class SathiViewModel(
             val pendingTasks = localSettings.value.todayTasks.filter { !it.completed }
             if (_todayHeadlines.value.isEmpty() && networkMonitor.isOnline()) {
                 val query = if (lang == SathiLanguage.BN) "আজকের বাংলাদেশ ও বিশ্বের টপ নিউজ" else "today top news headlines"
-                val fetched = runCatching { webSearchService.searchWeb(query, lang) }.getOrDefault(emptyList())
+                val fetched = runCatching {
+                    webSearchService.searchWeb(query, lang, localSettings.value.searchApiKey)
+                }.getOrDefault(emptyList())
                 if (fetched.isNotEmpty()) {
                     _todayHeadlines.value = fetched.take(8)
                 }
@@ -1594,13 +1865,18 @@ class SathiViewModel(
         }
         viewModelScope.launch {
             _studioLoading.value = true
+            val settingsSnap = localSettings.value
             val memorySummary = memories.value.take(3).joinToString(", ") { "${it.title}: ${it.content}" }
             val prompt = "Write a short, uplifting, heartfelt 2-sentence morning greeting for ${userProfile.value?.userName ?: displayName}."
             val res = aiService.runStudioTool(
                 instruction = prompt,
                 input = memorySummary.ifBlank { "New fresh day" },
                 language = lang,
-                apiKey = localSettings.value.customGeminiApiKey
+                apiKey = settingsSnap.customGeminiApiKey,
+                openAiApiKey = settingsSnap.openAiApiKey,
+                aiProviderMode = settingsSnap.aiProviderMode,
+                geminiBackupApiKey = settingsSnap.customGeminiApiKeyBackup,
+                openAiBackupApiKey = settingsSnap.openAiApiKeyBackup
             )
             _studioLoading.value = false
             res.onSuccess {
@@ -1616,12 +1892,17 @@ class SathiViewModel(
         val lang = currentLanguage()
         viewModelScope.launch {
             _studioLoading.value = true
+            val settingsSnap = localSettings.value
             val res = aiService.analyzeImage(
                 bitmap = bitmap,
                 question = question,
                 language = lang,
                 isScreenCapture = false,
-                apiKey = localSettings.value.customGeminiApiKey
+                apiKey = settingsSnap.customGeminiApiKey,
+                openAiApiKey = settingsSnap.openAiApiKey,
+                aiProviderMode = settingsSnap.aiProviderMode,
+                geminiBackupApiKey = settingsSnap.customGeminiApiKeyBackup,
+                openAiBackupApiKey = settingsSnap.openAiApiKeyBackup
             )
             _studioLoading.value = false
             res.onSuccess {
@@ -1662,11 +1943,16 @@ class SathiViewModel(
         }
         viewModelScope.launch {
             _studioLoading.value = true
+            val settingsSnap = localSettings.value
             val res = aiService.runStudioTool(
                 instruction = instruction,
                 input = input,
                 language = lang,
-                apiKey = localSettings.value.customGeminiApiKey
+                apiKey = settingsSnap.customGeminiApiKey,
+                openAiApiKey = settingsSnap.openAiApiKey,
+                aiProviderMode = settingsSnap.aiProviderMode,
+                geminiBackupApiKey = settingsSnap.customGeminiApiKeyBackup,
+                openAiBackupApiKey = settingsSnap.openAiApiKeyBackup
             )
             _studioLoading.value = false
             res.onSuccess {
@@ -1821,7 +2107,7 @@ class SathiViewModel(
             preferences.setOfflinePackState(OfflinePackState.DOWNLOADING, settings.offlineDownloadProgress)
             val result: Result<*> = if (settings.offlinePackTier == OfflinePackTier.DEEP) {
                 offlinePackManager.syncSmartKnowledgeBrainWithGemini(
-                    apiKey = settings.customGeminiApiKey,
+                    apiKey = settings.customGeminiApiKey.ifBlank { settings.customGeminiApiKeyBackup },
                     aiService = aiService
                 ) { progress, statusBn, statusEn ->
                     _offlineDownloadStatus.value = if (lang == SathiLanguage.BN) statusBn else statusEn
@@ -2122,25 +2408,36 @@ class SathiViewModel(
         val lang = currentLanguage()
         val settings = localSettings.value
         val online = networkMonitor.isOnline()
-        val hasGeminiKey = settings.customGeminiApiKey.isNotBlank()
+        val hasGeminiKey = settings.customGeminiApiKey.isNotBlank() || settings.customGeminiApiKeyBackup.isNotBlank()
+        val hasOpenAiKey = settings.openAiApiKey.isNotBlank() || settings.openAiApiKeyBackup.isNotBlank()
+        val hasSearchKey = settings.searchApiKey.isNotBlank()
+        val hasElevenKey = settings.elevenLabsApiKey.isNotBlank() || settings.elevenLabsApiKeyBackup.isNotBlank()
         val packCount = offlinePackManager.getInstalledTopicCount()
         val packSummary = offlinePackManager.getStorageBudgetLabel(lang)
         val summary = if (lang == SathiLanguage.BN) {
             buildString {
-                append("এআই মডেল ও ইঞ্জিন স্ট্যাটাস:\n")
-                append("• অনলাইন জেমিনি (2.5 Flash / Lite): ")
+                append("এআই মডেল ও ইঞ্জিন স্ট্যাটাস (${settings.aiProviderMode.labelBn}):\n")
+                append("• Google জেমিনি (Key #1/#2): ")
                 append(if (hasGeminiKey && online) "সক্রিয় ও প্রস্তুত ✓" else if (hasGeminiKey) "চাবি সংরক্ষিত (অফলাইন)" else "ঐচ্ছিক চাবি যুক্ত নেই")
-                append("\n• ফ্রি ওয়েব সার্চ ও অনুবাদ: ")
-                append(if (online) "সক্রিয় ✓" else "ইন্টারনেট প্রয়োজন")
+                append("\n• OpenAI (GPT-4o / Key #1/#2): ")
+                append(if (hasOpenAiKey && online) "সক্রিয় ও প্রস্তুত ✓" else if (hasOpenAiKey) "চাবি সংরক্ষিত (অফলাইন)" else "ঐচ্ছিক চাবি যুক্ত নেই")
+                append("\n• সার্চ API Key (Serper/Tavily/Brave): ")
+                append(if (hasSearchKey && online) "প্রিমিয়াম লাইভ সার্চ সক্রিয় ✓" else if (online) "বিল্ট-ইন ফ্রি সার্চ চালু ✓" else "ইন্টারনেট প্রয়োজন")
+                append("\n• ElevenLabs প্রাকৃতিক কণ্ঠ (Key #1/#2): ")
+                append(if (hasElevenKey && online) "সক্রিয় ও প্রস্তুত ✓" else if (hasElevenKey) "চাবি সংরক্ষিত" else "অ্যান্ড্রয়েড ভয়েস চালু")
                 append("\n• অফলাইন প্যাক ($packCount বিষয়): $packSummary")
             }
         } else {
             buildString {
-                append("AI Models & Engine Status:\n")
-                append("• Cloud Gemini (2.5 Flash / Lite): ")
+                append("AI Models & Engine Status (${settings.aiProviderMode.labelEn}):\n")
+                append("• Google Gemini (Key #1/#2): ")
                 append(if (hasGeminiKey && online) "Active & Ready ✓" else if (hasGeminiKey) "Key saved (Offline)" else "Optional key not set")
-                append("\n• Free Web Grounding & Translate: ")
-                append(if (online) "Active ✓" else "Needs internet")
+                append("\n• OpenAI (GPT-4o / Key #1/#2): ")
+                append(if (hasOpenAiKey && online) "Active & Ready ✓" else if (hasOpenAiKey) "Key saved (Offline)" else "Optional key not set")
+                append("\n• Search API Key (Serper/Tavily/Brave): ")
+                append(if (hasSearchKey && online) "Premium Live Search Active ✓" else if (online) "Built-in Free Search Active ✓" else "Needs internet")
+                append("\n• ElevenLabs Natural Voice (Key #1/#2): ")
+                append(if (hasElevenKey && online) "Active & Ready ✓" else if (hasElevenKey) "Key saved" else "Using Android TTS")
                 append("\n• Offline Pack ($packCount topics): $packSummary")
             }
         }
@@ -2215,7 +2512,9 @@ class SathiViewModel(
                 if (online) {
                     refreshLiveWeather()
                     val q = if (lang == SathiLanguage.BN) "আজকের বাংলাদেশের ও বিশ্বের শীর্ষ খবর" else "today top breaking world news"
-                    val headlines = runCatching { webSearchService.searchWeb(q, lang) }.getOrDefault(emptyList())
+                    val headlines = runCatching {
+                        webSearchService.searchWeb(q, lang, localSettings.value.searchApiKey)
+                    }.getOrDefault(emptyList())
                     if (headlines.isNotEmpty()) {
                         _todayHeadlines.value = headlines.take(5)
                     }
@@ -2318,14 +2617,16 @@ class SathiViewModel(
                 source = "Network"
             )
         }
-        if (settings.customGeminiApiKey.isBlank()) {
+        val hasAnyGemini = settings.customGeminiApiKey.isNotBlank() || settings.customGeminiApiKeyBackup.isNotBlank()
+        val hasAnyOpenAi = settings.openAiApiKey.isNotBlank() || settings.openAiApiKeyBackup.isNotBlank()
+        if (!hasAnyGemini && !hasAnyOpenAi) {
             issues += SathiErrorEntry(
                 id = "diag_key",
-                title = if (lang == SathiLanguage.BN) "Google API Key যুক্ত নেই" else "Google API Key Not Set",
+                title = if (lang == SathiLanguage.BN) "Google / OpenAI API Key যুক্ত নেই" else "API Key Not Set",
                 message = if (lang == SathiLanguage.BN) {
-                    "পূর্ণ জেমিনি বুদ্ধিমত্তা ও লাইভ সার্চ পেতে উপরের চাবি (🔑) আইকন থেকে Google API Key যোগ করুন।"
+                    "পূর্ণ জেমিনি/GPT বুদ্ধিমত্তা পেতে সেটিংস বা উপরের চাবি (🔑) আইকন থেকে Google বা OpenAI API Key যোগ করুন।"
                 } else {
-                    "Add your Google API Key from the top key (🔑) icon for full Gemini intelligence."
+                    "Add a Google or OpenAI API Key from Settings or the top key (🔑) icon for full AI intelligence."
                 },
                 source = "API"
             )
@@ -2351,7 +2652,7 @@ class SathiViewModel(
     private fun mapFriendlyAiError(e: Throwable, language: SathiLanguage): String {
         val raw = e.localizedMessage.orEmpty().trim()
         val msg = raw.lowercase()
-        if (raw.isNotBlank() && (msg.contains("http ") || msg.contains("google api") || msg.contains("চাবি") || msg.contains("কোটা") || msg.contains("quota"))) {
+        if (raw.isNotBlank() && (msg.contains("http ") || msg.contains("google api") || msg.contains("openai") || msg.contains("elevenlabs") || msg.contains("চাবি") || msg.contains("কোটা") || msg.contains("quota"))) {
             return raw
         }
         return when {

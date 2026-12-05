@@ -26,6 +26,8 @@ import com.example.model.UserProfile
 import com.example.overlay.SathiWakeWordService
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -1253,6 +1255,10 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("home_clock_header").assertIsDisplayed()
         composeTestRule.onNodeWithTag("center_ai_logo").assertIsDisplayed()
         composeTestRule.onNodeWithTag("center_idle_mouth_wave").assertIsDisplayed()
+        assertTrue(
+            composeTestRule.onAllNodesWithText("নিচের গোল মাইক্রোফোন বাটনে ট্যাপ করে", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
 
         composeTestRule.onNodeWithTag("home_conversation_list")
             .performScrollToNode(hasTestTag("live_weather_card"))
@@ -1332,4 +1338,390 @@ class ExampleRobolectricTest {
             controller.release()
         }
     }
+
+    @Test
+    fun `multi-app control, phone home page, openai and elevenlabs keys, video guide, and get-key buttons work`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val ai = SathiAiService()
+        val offline = OfflineCompanionEngine()
+
+        // 1. Direct app opening for YouTube, Facebook, Instagram, WhatsApp, Messenger, Free Fire, and Phone Home Page
+        val ytTurn = ai.generateCompanionReply("YouTube খোলো", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.OPEN_APP, ytTurn.actionType)
+        assertEquals("YouTube", ytTurn.actionParam)
+
+        val fbTurn = ai.generateCompanionReply("Facebook ওপেন করো", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.OPEN_APP, fbTurn.actionType)
+        assertEquals("Facebook", fbTurn.actionParam)
+
+        val igTurn = ai.generateCompanionReply("Instagram চালু করো", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.OPEN_APP, igTurn.actionType)
+        assertEquals("Instagram", igTurn.actionParam)
+
+        val waTurn = ai.generateCompanionReply("WhatsApp এ যাও", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.OPEN_APP, waTurn.actionType)
+        assertEquals("WhatsApp", waTurn.actionParam)
+
+        val msgTurn = ai.generateCompanionReply("Messenger খোলো", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.OPEN_APP, msgTurn.actionType)
+        assertEquals("Messenger", msgTurn.actionParam)
+
+        val ffTurn = ai.generateCompanionReply("Free Fire গেমটা খোলো", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.OPEN_APP, ffTurn.actionType)
+        assertEquals("Free Fire", ffTurn.actionParam)
+
+        val homeTurn = ai.generateCompanionReply("ফোনের হোম পেজে যাও", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertEquals(PhoneActionType.GO_HOME, homeTurn.actionType)
+
+        // Offline parity for Free Fire, Instagram, and Phone Home Page
+        assertEquals("Free Fire", offline.respondOffline("ফ্রি ফায়ার চালু করো", SathiLanguage.BN, "বস").actionParam)
+        assertEquals("Instagram", offline.respondOffline("Instagram খোলো", SathiLanguage.BN, "বস").actionParam)
+        assertEquals(PhoneActionType.GO_HOME, offline.respondOffline("ফোনের হোম পেজ", SathiLanguage.BN, "বস").actionType)
+
+        // Informational query mentioning Free Fire must NOT open the game
+        val ffQuestion = ai.generateCompanionReply("ফ্রি ফায়ার কত সালের গেম?", SathiLanguage.BN, "বস", emptyList(), emptyList()).getOrThrow()
+        assertNotEquals(PhoneActionType.OPEN_APP, ffQuestion.actionType)
+
+        // 2. OpenAI & ElevenLabs key sanitization, validation, and DataStore persistence
+        assertEquals(
+            "sk-proj-testKey1234567890",
+            SathiAiService.sanitizeOpenAiKeyInput("Key: \"sk-proj-testKey\n1234567890\"")
+        )
+        assertEquals(
+            "sk_1234567890abcdef123456",
+            SathiAiService.sanitizeElevenLabsKeyInput("  sk_1234567890abcdef123456 \u200B ")
+        )
+        assertTrue(ai.verifyOpenAiApiKey("   ", SathiLanguage.BN).isFailure)
+        assertTrue(ai.verifyElevenLabsApiKey("short", SathiLanguage.BN).isFailure)
+
+        val prefs = com.example.core.SathiPreferences(context)
+        prefs.saveOpenAiApiKey("sk-test-openai-1234567890", verified = true)
+        prefs.saveElevenLabsApiKey("sk_elevenlabs_1234567890", verified = true)
+        prefs.saveElevenLabsVoiceId("EXAVITQu4vr4xnSDxMaL")
+        val stored = prefs.settingsFlow.first()
+        assertEquals("sk-test-openai-1234567890", stored.openAiApiKey)
+        assertTrue(stored.openAiKeyVerified)
+        assertEquals("sk_elevenlabs_1234567890", stored.elevenLabsApiKey)
+        assertTrue(stored.elevenLabsKeyVerified)
+        assertEquals("EXAVITQu4vr4xnSDxMaL", stored.elevenLabsVoiceId)
+        prefs.saveOpenAiApiKey("", verified = false)
+        prefs.saveElevenLabsApiKey("", verified = false)
+        prefs.saveElevenLabsVoiceId("")
+
+        // 3. Home quick-key dialog shows top video player + Settings shows Voiceover video & API Key Hub video
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("user_profile_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("top_admin_key_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("quick_api_key_video_card").assertIsDisplayed()
+        composeTestRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("সেটিংস").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("voice_section_elevenlabs_video_button"))
+        composeTestRule.onNodeWithTag("voice_section_elevenlabs_video_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("api_key_video_tutorial_card"))
+        composeTestRule.onNodeWithTag("api_key_video_tutorial_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("watch_api_key_video_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("get_google_api_key_button"))
+        composeTestRule.onNodeWithTag("get_google_api_key_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("optional_gemini_key_input").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("get_openai_api_key_button"))
+        composeTestRule.onNodeWithTag("get_openai_api_key_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("openai_api_key_input").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("get_elevenlabs_api_key_button"))
+        composeTestRule.onNodeWithTag("get_elevenlabs_api_key_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("elevenlabs_api_key_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("elevenlabs_voice_id_input"))
+        composeTestRule.onNodeWithTag("elevenlabs_voice_id_input").assertIsDisplayed()
+    }
+
+    @Test
+    fun `3 api modes, backup key failover on 429, scoped key verification, search key validation, and datastore persistence work`(): Unit = runBlocking {
+        // 1. Key slot ordering & cooldown rotation across AUTO, GOOGLE_ONLY, OPENAI_ONLY
+        val ai = SathiAiService()
+        val g1 = "AIzaSyPrimaryTestKey1234567"
+        val g2 = "AIzaSyBackupTestKey12345678"
+        val o1 = "sk-proj-primaryOpenAiKey12345"
+        val o2 = "sk-proj-backupOpenAiKey123456"
+
+        val autoSlots = ai.buildOrderedKeySlots(
+            mode = com.example.core.SathiAiProviderMode.AUTO,
+            geminiPrimary = g1,
+            geminiBackup = g2,
+            openAiPrimary = o1,
+            openAiBackup = o2
+        )
+        assertEquals(listOf("Google #1", "Google #2", "OpenAI #1", "OpenAI #2"), autoSlots.map { it.label })
+
+        val googleOnlySlots = ai.buildOrderedKeySlots(
+            mode = com.example.core.SathiAiProviderMode.GOOGLE_ONLY,
+            geminiPrimary = g1,
+            geminiBackup = g2,
+            openAiPrimary = o1,
+            openAiBackup = o2
+        )
+        assertEquals(listOf("Google #1", "Google #2"), googleOnlySlots.map { it.label })
+
+        val openAiOnlySlots = ai.buildOrderedKeySlots(
+            mode = com.example.core.SathiAiProviderMode.OPENAI_ONLY,
+            geminiPrimary = g1,
+            geminiBackup = g2,
+            openAiPrimary = o1,
+            openAiBackup = o2
+        )
+        assertEquals(listOf("OpenAI #1", "OpenAI #2"), openAiOnlySlots.map { it.label })
+
+        // Rate-limited primary moves to end of rotation automatically
+        ai.markKeyRateLimited(g1)
+        val rotated = ai.buildOrderedKeySlots(
+            mode = com.example.core.SathiAiProviderMode.AUTO,
+            geminiPrimary = g1,
+            geminiBackup = g2,
+            openAiPrimary = o1,
+            openAiBackup = o2
+        )
+        assertEquals("Google #2", rotated.first().label)
+        assertEquals("Google #1", rotated.last().label)
+        ai.clearKeyCooldown(g1)
+
+        // 2. Mock OkHttpClient verifying Google plain probe, OpenAI scoped chat probe, ElevenLabs TTS probe, and 429 failover
+        val seenKeys = mutableListOf<String>()
+        val mockClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                val jsonType = "application/json; charset=utf-8".toMediaType()
+                when {
+                    url.contains("generativelanguage.googleapis.com") && url.contains(":generateContent") -> {
+                        val key = req.header("x-goog-api-key").orEmpty()
+                        seenKeys.add(key)
+                        if (key == g1) {
+                            okhttp3.Response.Builder()
+                                .request(req)
+                                .protocol(okhttp3.Protocol.HTTP_1_1)
+                                .code(429)
+                                .message("Too Many Requests")
+                                .body("""{"error":{"message":"Quota exceeded"}}""".toResponseBody(jsonType))
+                                .build()
+                        } else if (key == g2 || key == "AIzaSyVerifyPlainKey1234567") {
+                            okhttp3.Response.Builder()
+                                .request(req)
+                                .protocol(okhttp3.Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body("""{"candidates":[{"content":{"parts":[{"text":"বস, ব্যাকআপ Google #2 থেকে উত্তর দিচ্ছি!"}]}}]}""".toResponseBody(jsonType))
+                                .build()
+                        } else {
+                            okhttp3.Response.Builder()
+                                .request(req)
+                                .protocol(okhttp3.Protocol.HTTP_1_1)
+                                .code(401)
+                                .message("Unauthorized")
+                                .body("""{"error":{"message":"API key not valid"}}""".toResponseBody(jsonType))
+                                .build()
+                        }
+                    }
+                    url.contains("generativelanguage.googleapis.com") -> {
+                        // Simulate discovery endpoint returning 403/empty while plain generateContent still works
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(403)
+                            .message("Forbidden")
+                            .body("""{"error":{"message":"ListModels restricted"}}""".toResponseBody(jsonType))
+                            .build()
+                    }
+                    url.contains("api.openai.com/v1/chat/completions") -> {
+                        val auth = req.header("Authorization").orEmpty().removePrefix("Bearer ").trim()
+                        seenKeys.add(auth)
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body("""{"choices":[{"message":{"content":"বস, OpenAI ব্যাকআপ থেকে পরিষ্কার উত্তর দিচ্ছি!"}}]}""".toResponseBody(jsonType))
+                            .build()
+                    }
+                    url.contains("api.elevenlabs.io/v1/text-to-speech") -> {
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(ByteArray(16).toResponseBody("audio/mpeg".toMediaType()))
+                            .build()
+                    }
+                    url.contains("api.elevenlabs.io/") -> {
+                        // Simulate TTS-only key that gets 401 on /v1/user, /v1/voices, /v1/models
+                        okhttp3.Response.Builder()
+                            .request(req)
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(401)
+                            .message("Unauthorized")
+                            .body("""{"detail":{"message":"missing_permissions"}}""".toResponseBody(jsonType))
+                            .build()
+                    }
+                    else -> okhttp3.Response.Builder()
+                        .request(req)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("".toResponseBody(jsonType))
+                        .build()
+                }
+            }
+            .build()
+
+        val mockAi = SathiAiService(customHttpClient = mockClient)
+
+        // Verification checks for all 3 providers succeed cleanly
+        assertTrue(mockAi.verifyGoogleApiKey("AIzaSyVerifyPlainKey1234567", SathiLanguage.BN).isSuccess)
+        assertTrue(mockAi.verifyOpenAiApiKey(o1, SathiLanguage.BN).isSuccess)
+        assertTrue(mockAi.verifyElevenLabsApiKey("sk_elevenlabs_tts_only_1234567890", SathiLanguage.BN).isSuccess)
+
+        // Failover Scenario A: Google #1 (429) -> seamlessly succeeds via Google Backup #2 (200)
+        seenKeys.clear()
+        val googleFailoverTurn = mockAi.generateCompanionReply(
+            userMessage = "কোয়ান্টাম কম্পিউটিং কী বুঝিয়ে দাও",
+            language = SathiLanguage.BN,
+            userName = "বস",
+            memories = emptyList(),
+            recentHistory = emptyList(),
+            apiKey = g1,
+            geminiBackupApiKey = g2,
+            openAiApiKey = o1,
+            aiProviderMode = com.example.core.SathiAiProviderMode.AUTO
+        ).getOrThrow()
+        assertTrue(googleFailoverTurn.replyText.contains("Google #2"))
+        assertTrue(seenKeys.contains(g1))
+        assertTrue(seenKeys.contains(g2))
+
+        // Failover Scenario B: Google #1 (429) with no Google #2 -> seamlessly fails over to OpenAI #1 (200) in AUTO mode
+        seenKeys.clear()
+        mockAi.clearKeyCooldown(g1)
+        val crossProviderTurn = mockAi.generateCompanionReply(
+            userMessage = "আর্টিফিশিয়াল ইন্টেলিজেন্স কীভাবে কাজ করে?",
+            language = SathiLanguage.BN,
+            userName = "বস",
+            memories = emptyList(),
+            recentHistory = emptyList(),
+            apiKey = g1,
+            geminiBackupApiKey = "",
+            openAiApiKey = o1,
+            aiProviderMode = com.example.core.SathiAiProviderMode.AUTO
+        ).getOrThrow()
+        assertTrue(crossProviderTurn.replyText.contains("OpenAI"))
+        assertTrue(seenKeys.contains(g1))
+        assertTrue(seenKeys.contains(o1))
+
+        // 3. Search API key sanitization & DataStore persistence for all new keys + mode + backup/import
+        assertEquals(
+            "tvly-dev-abc1234567890xyz",
+            com.example.data.WebSearchService.sanitizeSearchApiKeyInput("  \"tvly-dev-abc1234567890xyz\" \u200B ")
+        )
+        assertTrue(com.example.data.WebSearchService().verifySearchApiKey("short", SathiLanguage.BN).isFailure)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.core.SathiPreferences(context)
+        prefs.setAiProviderMode(com.example.core.SathiAiProviderMode.GOOGLE_ONLY)
+        prefs.saveCustomGeminiApiKeyBackup(g2)
+        prefs.saveOpenAiApiKeyBackup(o2, verified = true)
+        prefs.saveSearchApiKey("tvly-dev-abc1234567890xyz", verified = true)
+        prefs.saveElevenLabsApiKeyBackup("sk_backup_elevenlabs_1234567890", verified = true)
+
+        val saved = prefs.settingsFlow.first()
+        assertEquals(com.example.core.SathiAiProviderMode.GOOGLE_ONLY, saved.aiProviderMode)
+        assertEquals(g2, saved.customGeminiApiKeyBackup)
+        assertEquals(o2, saved.openAiApiKeyBackup)
+        assertTrue(saved.openAiBackupKeyVerified)
+        assertEquals("tvly-dev-abc1234567890xyz", saved.searchApiKey)
+        assertTrue(saved.searchKeyVerified)
+        assertEquals("sk_backup_elevenlabs_1234567890", saved.elevenLabsApiKeyBackup)
+        assertTrue(saved.elevenLabsBackupKeyVerified)
+
+        val exported = prefs.exportBackupJson(saved)
+        assertFalse(exported.contains("tvly-dev-abc1234567890xyz"))
+        prefs.setAiProviderMode(com.example.core.SathiAiProviderMode.AUTO)
+        prefs.importBackupJson(exported).getOrThrow()
+        val restored = prefs.settingsFlow.first()
+        assertEquals(com.example.core.SathiAiProviderMode.GOOGLE_ONLY, restored.aiProviderMode)
+
+        // Reset test preferences cleanly
+        prefs.setAiProviderMode(com.example.core.SathiAiProviderMode.AUTO)
+        prefs.saveCustomGeminiApiKeyBackup("")
+        prefs.saveOpenAiApiKeyBackup("", verified = false)
+        prefs.saveSearchApiKey("", verified = false)
+        prefs.saveElevenLabsApiKeyBackup("", verified = false)
+    }
+
+    @Test
+    fun `settings shows 3 modes, dual backup key fields, middle search api section, and quick key dialog tabs work`(): Unit = runBlocking {
+        // 1. Home quick key dialog shows 3 mode pills, 4 provider tabs (including Search), and input field
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("top_admin_key_button").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("quick_api_key_video_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_api_mode_row").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_mode_auto_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_mode_google_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_mode_openai_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_tab_google").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_tab_openai").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_tab_search").performScrollTo().assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("quick_tab_elevenlabs").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_api_key_input").performScrollTo().assertIsDisplayed()
+
+        composeTestRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.waitForIdle()
+
+        // 2. Settings screen shows 3 Modes card, dual backup fields (#1 & #2), and middle Search API Key + Portal links
+        composeTestRule.onNodeWithText("সেটিংস").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("api_mode_selector_card"))
+        composeTestRule.onNodeWithTag("api_mode_selector_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("api_mode_auto_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("api_mode_google_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("api_mode_openai_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("backup_gemini_key_input"))
+        composeTestRule.onNodeWithTag("backup_gemini_key_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("save_backup_gemini_key_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("backup_openai_key_input"))
+        composeTestRule.onNodeWithTag("backup_openai_key_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("save_backup_openai_key_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("get_search_api_key_button"))
+        composeTestRule.onNodeWithTag("get_search_api_key_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("all_api_portals_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("search_api_key_input"))
+        composeTestRule.onNodeWithTag("search_api_key_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("save_search_key_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("backup_elevenlabs_key_input"))
+        composeTestRule.onNodeWithTag("backup_elevenlabs_key_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("save_backup_elevenlabs_key_button").assertIsDisplayed()
+    }
 }
+

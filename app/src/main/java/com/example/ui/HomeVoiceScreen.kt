@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -184,6 +185,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -193,11 +196,13 @@ import com.example.MainActivity
 import com.example.R
 import com.example.core.BitmapUtils
 import com.example.core.LocalSettingsState
+import com.example.core.SathiAiProviderMode
 import com.example.core.SathiAnimationStyle
 import com.example.core.SathiOrbStyle
 import com.example.core.SathiPreferences
 import com.example.core.SathiThemeMode
 import com.example.data.SathiAiService
+import com.example.data.WebSearchService
 import com.example.model.ChatMessage
 import com.example.model.ChatSession
 import com.example.model.LiveWeatherInfo
@@ -263,6 +268,12 @@ fun HomeVoiceScreen(
     val banner by viewModel.bannerState.collectAsStateWithLifecycle()
     val morningGreeting by viewModel.morningGreeting.collectAsStateWithLifecycle()
     val googleKeyCheckState by viewModel.googleKeyCheckState.collectAsStateWithLifecycle()
+    val googleBackupKeyCheckState by viewModel.googleBackupKeyCheckState.collectAsStateWithLifecycle()
+    val openAiKeyCheckState by viewModel.openAiKeyCheckState.collectAsStateWithLifecycle()
+    val openAiBackupKeyCheckState by viewModel.openAiBackupKeyCheckState.collectAsStateWithLifecycle()
+    val searchKeyCheckState by viewModel.searchKeyCheckState.collectAsStateWithLifecycle()
+    val elevenLabsKeyCheckState by viewModel.elevenLabsKeyCheckState.collectAsStateWithLifecycle()
+    val elevenLabsBackupKeyCheckState by viewModel.elevenLabsBackupKeyCheckState.collectAsStateWithLifecycle()
     val isOwnerAdmin by viewModel.isOwnerAdmin.collectAsStateWithLifecycle()
     val floatingRunning by SathiFloatingService.isRunning.collectAsStateWithLifecycle()
     val screenSharing by SathiScreenShareService.isSharing.collectAsStateWithLifecycle()
@@ -316,17 +327,56 @@ fun HomeVoiceScreen(
     }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var showQuickKeyAdminDialog by remember { mutableStateOf(false) }
+    var quickKeyProvider by remember { mutableStateOf(VideoProviderChapter.GOOGLE) }
+    var quickKeySlot by remember { mutableStateOf(1) }
     var quickKeyInput by remember { mutableStateOf(localSettings.customGeminiApiKey) }
+    var quickGeminiBackupInput by remember { mutableStateOf(localSettings.customGeminiApiKeyBackup) }
+    var quickOpenAiInput by remember { mutableStateOf(localSettings.openAiApiKey) }
+    var quickOpenAiBackupInput by remember { mutableStateOf(localSettings.openAiApiKeyBackup) }
+    var quickSearchInput by remember { mutableStateOf(localSettings.searchApiKey) }
+    var quickElevenLabsInput by remember { mutableStateOf(localSettings.elevenLabsApiKey) }
+    var quickElevenLabsBackupInput by remember { mutableStateOf(localSettings.elevenLabsApiKeyBackup) }
     var showQuickKeyText by remember { mutableStateOf(false) }
     var quickKeyPasteNotice by remember { mutableStateOf<String?>(null) }
     var showPromptDialog by remember { mutableStateOf(false) }
     var quickPromptInput by remember(localSettings.customSystemPrompt) {
         mutableStateOf(localSettings.customSystemPrompt)
     }
+    var showFullHomeTranscript by remember(activeSessionId) { mutableStateOf(false) }
 
     LaunchedEffect(localSettings.customGeminiApiKey) {
         if (localSettings.customGeminiApiKey.isNotBlank() && quickKeyInput.isBlank()) {
             quickKeyInput = localSettings.customGeminiApiKey
+        }
+    }
+    LaunchedEffect(localSettings.customGeminiApiKeyBackup) {
+        if (localSettings.customGeminiApiKeyBackup.isNotBlank() && quickGeminiBackupInput.isBlank()) {
+            quickGeminiBackupInput = localSettings.customGeminiApiKeyBackup
+        }
+    }
+    LaunchedEffect(localSettings.openAiApiKey) {
+        if (localSettings.openAiApiKey.isNotBlank() && quickOpenAiInput.isBlank()) {
+            quickOpenAiInput = localSettings.openAiApiKey
+        }
+    }
+    LaunchedEffect(localSettings.openAiApiKeyBackup) {
+        if (localSettings.openAiApiKeyBackup.isNotBlank() && quickOpenAiBackupInput.isBlank()) {
+            quickOpenAiBackupInput = localSettings.openAiApiKeyBackup
+        }
+    }
+    LaunchedEffect(localSettings.searchApiKey) {
+        if (localSettings.searchApiKey.isNotBlank() && quickSearchInput.isBlank()) {
+            quickSearchInput = localSettings.searchApiKey
+        }
+    }
+    LaunchedEffect(localSettings.elevenLabsApiKey) {
+        if (localSettings.elevenLabsApiKey.isNotBlank() && quickElevenLabsInput.isBlank()) {
+            quickElevenLabsInput = localSettings.elevenLabsApiKey
+        }
+    }
+    LaunchedEffect(localSettings.elevenLabsApiKeyBackup) {
+        if (localSettings.elevenLabsApiKeyBackup.isNotBlank() && quickElevenLabsBackupInput.isBlank()) {
+            quickElevenLabsBackupInput = localSettings.elevenLabsApiKeyBackup
         }
     }
 
@@ -445,9 +495,9 @@ fun HomeVoiceScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    LaunchedEffect(messages.size, showFullHomeTranscript) {
+        if (showFullHomeTranscript && messages.size > 1) {
+            listState.animateScrollToItem(1)
         }
     }
 
@@ -811,133 +861,420 @@ fun HomeVoiceScreen(
     }
 
     if (showQuickKeyAdminDialog) {
-        AlertDialog(
+        val activeQuickInput = when (quickKeyProvider) {
+            VideoProviderChapter.GOOGLE -> if (quickKeySlot == 2) quickGeminiBackupInput else quickKeyInput
+            VideoProviderChapter.OPENAI -> if (quickKeySlot == 2) quickOpenAiBackupInput else quickOpenAiInput
+            VideoProviderChapter.SEARCH -> quickSearchInput
+            VideoProviderChapter.ELEVENLABS -> if (quickKeySlot == 2) quickElevenLabsBackupInput else quickElevenLabsInput
+        }
+        val activeQuickUrl = when (quickKeyProvider) {
+            VideoProviderChapter.GOOGLE -> "https://aistudio.google.com/app/apikey"
+            VideoProviderChapter.OPENAI -> "https://platform.openai.com/api-keys"
+            VideoProviderChapter.SEARCH -> "https://serper.dev/api-key"
+            VideoProviderChapter.ELEVENLABS -> "https://elevenlabs.io/app/settings/api-keys"
+        }
+        val activeQuickCheckState = when (quickKeyProvider) {
+            VideoProviderChapter.GOOGLE -> if (quickKeySlot == 2) googleBackupKeyCheckState else googleKeyCheckState
+            VideoProviderChapter.OPENAI -> if (quickKeySlot == 2) openAiBackupKeyCheckState else openAiKeyCheckState
+            VideoProviderChapter.SEARCH -> searchKeyCheckState
+            VideoProviderChapter.ELEVENLABS -> if (quickKeySlot == 2) elevenLabsBackupKeyCheckState else elevenLabsKeyCheckState
+        }
+        Dialog(
             onDismissRequest = { showQuickKeyAdminDialog = false },
-            icon = { Icon(Icons.Default.VpnKey, contentDescription = null) },
-            title = {
-                Text(if (language == SathiLanguage.BN) "Google API Key ও অ্যাডমিন" else "Google API Key & Admin")
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (language == SathiLanguage.BN) {
-                            "বস, দ্রুত Google API Key পেস্ট ও যাচাই করুন অথবা অ্যাডমিন ড্যাশবোর্ডে যান।"
-                        } else {
-                            "Boss, quickly paste & verify your Google API Key or open Admin Dashboard."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = quickKeyInput,
-                        onValueChange = {
-                            quickKeyInput = SathiAiService.sanitizeApiKeyInput(it)
-                            quickKeyPasteNotice = null
-                        },
-                        label = { Text("Google API Key (AIza...)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            autoCorrectEnabled = false
-                        ),
-                        visualTransformation = if (showQuickKeyText) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showQuickKeyText = !showQuickKeyText }) {
-                                Icon(
-                                    imageVector = if (showQuickKeyText) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (showQuickKeyText) "Hide key" else "Show key"
-                                )
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VpnKey,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (language == SathiLanguage.BN) "API Key গাইড ও ৩ মোড সেটআপ" else "API Key Guide & 3-Mode Setup",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // TOP: Interactive video guide (Account creation, Search API, Voiceover & API keys)
+                        ApiKeyVideoTutorialPlayer(
+                            language = language,
+                            initialChapter = quickKeyProvider,
+                            compact = true,
+                            onSpeakNarration = { narration -> viewModel.speakMessage(narration, SathiMood.WARM) },
+                            cardTestTag = "quick_api_key_video_card",
+                            playButtonTestTag = "quick_watch_api_key_video_button"
+                        )
+
+                        // 3 API Modes selector bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_api_mode_row"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SathiAiProviderMode.entries.forEach { mode ->
+                                val selected = localSettings.aiProviderMode == mode
+                                val tag = when (mode) {
+                                    SathiAiProviderMode.AUTO -> "quick_mode_auto_button"
+                                    SathiAiProviderMode.GOOGLE_ONLY -> "quick_mode_google_button"
+                                    SathiAiProviderMode.OPENAI_ONLY -> "quick_mode_openai_button"
+                                }
+                                Surface(
+                                    onClick = { viewModel.setAiProviderMode(mode) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(
+                                        width = if (selected) 1.3.dp else 0.8.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag(tag)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (language == SathiLanguage.BN) mode.labelBn else mode.labelEn,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                val fromCompose = clipboard.getText()?.text.orEmpty()
-                                val fromSys = runCatching {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                                }.getOrDefault("")
-                                val cleaned = SathiAiService.sanitizeApiKeyInput(fromCompose.ifBlank { fromSys })
-                                if (cleaned.isNotBlank()) {
-                                    quickKeyInput = cleaned
-                                    quickKeyPasteNotice = if (language == SathiLanguage.BN) "চাবি পেস্ট হয়েছে ✓" else "Key pasted ✓"
+                        }
+
+                        // 4 Provider tabs: Google, OpenAI, Search, ElevenLabs
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            VideoProviderChapter.entries.forEach { ch ->
+                                val selected = quickKeyProvider == ch
+                                val chColor = Color(ch.accentHex)
+                                val tabTag = when (ch) {
+                                    VideoProviderChapter.GOOGLE -> "quick_tab_google"
+                                    VideoProviderChapter.OPENAI -> "quick_tab_openai"
+                                    VideoProviderChapter.SEARCH -> "quick_tab_search"
+                                    VideoProviderChapter.ELEVENLABS -> "quick_tab_elevenlabs"
+                                }
+                                Surface(
+                                    onClick = {
+                                        quickKeyProvider = ch
+                                        quickKeyPasteNotice = null
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) chColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(
+                                        width = if (selected) 1.3.dp else 0.8.dp,
+                                        color = if (selected) chColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag(tabTag)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = when (ch) {
+                                                VideoProviderChapter.GOOGLE -> "Google"
+                                                VideoProviderChapter.OPENAI -> "OpenAI"
+                                                VideoProviderChapter.SEARCH -> if (language == SathiLanguage.BN) "সার্চ" else "Search"
+                                                VideoProviderChapter.ELEVENLABS -> "ElevenLabs"
+                                            },
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dual slot switcher (Key #1 vs Key #2 Backup) for Google, OpenAI & ElevenLabs
+                        if (quickKeyProvider != VideoProviderChapter.SEARCH) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(1, 2).forEach { slot ->
+                                    val selectedSlot = quickKeySlot == slot
+                                    Surface(
+                                        onClick = {
+                                            quickKeySlot = slot
+                                            quickKeyPasteNotice = null
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selectedSlot) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selectedSlot) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (slot == 1) {
+                                                    if (language == SathiLanguage.BN) "প্রাইমারি চাবি #১" else "Primary Key #1"
+                                                } else {
+                                                    if (language == SathiLanguage.BN) "ব্যাকআপ চাবি #২" else "Backup Key #2"
+                                                },
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selectedSlot) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = activeQuickInput,
+                            onValueChange = { raw ->
+                                when (quickKeyProvider) {
+                                    VideoProviderChapter.GOOGLE -> {
+                                        val clean = SathiAiService.sanitizeApiKeyInput(raw)
+                                        if (quickKeySlot == 2) quickGeminiBackupInput = clean else quickKeyInput = clean
+                                    }
+                                    VideoProviderChapter.OPENAI -> {
+                                        val clean = SathiAiService.sanitizeOpenAiKeyInput(raw)
+                                        if (quickKeySlot == 2) quickOpenAiBackupInput = clean else quickOpenAiInput = clean
+                                    }
+                                    VideoProviderChapter.SEARCH -> {
+                                        quickSearchInput = WebSearchService.sanitizeSearchApiKeyInput(raw)
+                                    }
+                                    VideoProviderChapter.ELEVENLABS -> {
+                                        val clean = SathiAiService.sanitizeElevenLabsKeyInput(raw)
+                                        if (quickKeySlot == 2) quickElevenLabsBackupInput = clean else quickElevenLabsInput = clean
+                                    }
+                                }
+                                quickKeyPasteNotice = null
+                            },
+                            label = {
+                                Text(
+                                    when (quickKeyProvider) {
+                                        VideoProviderChapter.GOOGLE -> if (quickKeySlot == 2) "Google Backup #2 (AIza...)" else "Google Key #1 (AIza...)"
+                                        VideoProviderChapter.OPENAI -> if (quickKeySlot == 2) "OpenAI Backup #2 (sk-...)" else "OpenAI Key #1 (sk-...)"
+                                        VideoProviderChapter.SEARCH -> if (language == SathiLanguage.BN) "সার্চ API Key (Serper/tvly/BSA)" else "Search API Key"
+                                        VideoProviderChapter.ELEVENLABS -> if (quickKeySlot == 2) "ElevenLabs Backup #2 (sk_...)" else "ElevenLabs Key #1 (sk_...)"
+                                    }
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                autoCorrectEnabled = false
+                            ),
+                            visualTransformation = if (showQuickKeyText) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showQuickKeyText = !showQuickKeyText }) {
+                                    Icon(
+                                        imageVector = if (showQuickKeyText) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (showQuickKeyText) "Hide key" else "Show key"
+                                    )
                                 }
                             },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_api_key_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (language == SathiLanguage.BN) "পেস্ট" else "Paste",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (isOwnerAdmin) {
                             OutlinedButton(
                                 onClick = {
-                                    showQuickKeyAdminDialog = false
-                                    onOpenAdminPanel()
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(activeQuickUrl))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_get_google_key_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (language == SathiLanguage.BN) "API Key নিয়ে আসুন" else "Get API Key",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val fromCompose = clipboard.getText()?.text.orEmpty()
+                                    val fromSys = runCatching {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    }.getOrDefault("")
+                                    val raw = fromCompose.ifBlank { fromSys }
+                                    val cleaned = when (quickKeyProvider) {
+                                        VideoProviderChapter.GOOGLE -> SathiAiService.sanitizeApiKeyInput(raw)
+                                        VideoProviderChapter.OPENAI -> SathiAiService.sanitizeOpenAiKeyInput(raw)
+                                        VideoProviderChapter.SEARCH -> WebSearchService.sanitizeSearchApiKeyInput(raw)
+                                        VideoProviderChapter.ELEVENLABS -> SathiAiService.sanitizeElevenLabsKeyInput(raw)
+                                    }
+                                    if (cleaned.isNotBlank()) {
+                                        when (quickKeyProvider) {
+                                            VideoProviderChapter.GOOGLE -> if (quickKeySlot == 2) quickGeminiBackupInput = cleaned else quickKeyInput = cleaned
+                                            VideoProviderChapter.OPENAI -> if (quickKeySlot == 2) quickOpenAiBackupInput = cleaned else quickOpenAiInput = cleaned
+                                            VideoProviderChapter.SEARCH -> quickSearchInput = cleaned
+                                            VideoProviderChapter.ELEVENLABS -> if (quickKeySlot == 2) quickElevenLabsBackupInput = cleaned else quickElevenLabsInput = cleaned
+                                        }
+                                        quickKeyPasteNotice = if (language == SathiLanguage.BN) "চাবি পেস্ট হয়েছে ✓" else "Key pasted ✓"
+                                    }
                                 },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = if (language == SathiLanguage.BN) "অ্যাডমিন" else "Admin",
+                                    text = if (language == SathiLanguage.BN) "পেস্ট" else "Paste",
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (isOwnerAdmin) {
+                                OutlinedButton(
+                                    onClick = {
+                                        showQuickKeyAdminDialog = false
+                                        onOpenAdminPanel()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (language == SathiLanguage.BN) "অ্যাডমিন" else "Admin",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showQuickKeyAdminDialog = false
+                                quickPromptInput = localSettings.customSystemPrompt
+                                showPromptDialog = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_open_system_prompt_button")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (language == SathiLanguage.BN) "Sathi System Prompt দেখুন / পরিবর্তন করুন"
+                                else "View / Edit Sathi System Prompt"
+                            )
+                        }
+                        if (!quickKeyPasteNotice.isNullOrBlank()) {
+                            Text(quickKeyPasteNotice.orEmpty(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        when (val ks = activeQuickCheckState) {
+                            is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "যাচাই হচ্ছে..." else "Verifying...", style = MaterialTheme.typography.labelMedium)
+                            is GoogleKeyCheckState.Connected -> Text("✓ ${ks.message}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            is GoogleKeyCheckState.Failed -> Text(ks.message, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                            else -> Unit
                         }
                     }
-                    OutlinedButton(
-                        onClick = {
-                            showQuickKeyAdminDialog = false
-                            quickPromptInput = localSettings.customSystemPrompt
-                            showPromptDialog = true
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quick_open_system_prompt_button")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            if (language == SathiLanguage.BN) "Sathi System Prompt দেখুন / পরিবর্তন করুন"
-                            else "View / Edit Sathi System Prompt"
-                        )
+                        TextButton(onClick = { showQuickKeyAdminDialog = false }) {
+                            Text(if (language == SathiLanguage.BN) "বন্ধ" else "Close")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(onClick = {
+                            when (quickKeyProvider) {
+                                VideoProviderChapter.GOOGLE -> if (quickKeySlot == 2) {
+                                    viewModel.saveAndVerifyGoogleBackupApiKey(quickGeminiBackupInput)
+                                } else {
+                                    viewModel.saveAndVerifyGoogleApiKey(quickKeyInput)
+                                }
+                                VideoProviderChapter.OPENAI -> if (quickKeySlot == 2) {
+                                    viewModel.saveAndVerifyOpenAiBackupApiKey(quickOpenAiBackupInput)
+                                } else {
+                                    viewModel.saveAndVerifyOpenAiApiKey(quickOpenAiInput)
+                                }
+                                VideoProviderChapter.SEARCH -> viewModel.saveAndVerifySearchApiKey(quickSearchInput)
+                                VideoProviderChapter.ELEVENLABS -> if (quickKeySlot == 2) {
+                                    viewModel.saveAndVerifyElevenLabsBackupApiKey(quickElevenLabsBackupInput)
+                                } else {
+                                    viewModel.saveAndVerifyElevenLabsApiKey(quickElevenLabsInput)
+                                }
+                            }
+                        }) {
+                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও চালু" else "Save & Verify")
+                        }
                     }
-                    if (!quickKeyPasteNotice.isNullOrBlank()) {
-                        Text(quickKeyPasteNotice.orEmpty(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                    when (val ks = googleKeyCheckState) {
-                        is GoogleKeyCheckState.Connected -> Text("✓ ${ks.message}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        is GoogleKeyCheckState.Failed -> Text(ks.message, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                        else -> Unit
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.saveAndVerifyGoogleApiKey(quickKeyInput)
-                    showQuickKeyAdminDialog = false
-                }) {
-                    Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও চালু" else "Save & Verify")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showQuickKeyAdminDialog = false }) {
-                    Text(if (language == SathiLanguage.BN) "বন্ধ" else "Close")
                 }
             }
-        )
+        }
     }
 
     if (showPromptDialog) {
@@ -1520,51 +1857,70 @@ fun HomeVoiceScreen(
                 }
 
                 Box(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .testTag("user_profile_button")
+                        .clickable { showUserProfileSheet = true },
                     contentAlignment = Alignment.Center
                 ) {
+                    val latestSpokenSnippet = messages
+                        .lastOrNull { !it.isUser && it.text.isNotBlank() }
+                        ?.text
+                        ?.replace("\n", " ")
+                        ?.trim()
+                    val slimCaptionText = when {
+                        voiceState.listening -> voiceState.partialTranscript.trim().ifBlank {
+                            if (language == SathiLanguage.BN) "শুনছে..." else "Listening..."
+                        }
+                        isThinking -> if (language == SathiLanguage.BN) "ভাবছে..." else "Thinking..."
+                        voiceState.speaking -> latestSpokenSnippet ?: if (language == SathiLanguage.BN) "বলছে..." else "Speaking..."
+                        else -> "Sathi AI"
+                    }
+                    val slimAccentColor = when {
+                        voiceState.listening -> SathiListeningOrbPink
+                        voiceState.speaking -> SathiSpeakingOrbTeal
+                        isThinking -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(50),
                         color = if (isNightNow) Color(0xD90A2548) else neonGlassFill,
-                        border = BorderStroke(1.2.dp, neonBorder.copy(alpha = 0.78f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(24.dp))
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("user_profile_button")
-                            .clickable { showUserProfileSheet = true }
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (voiceState.listening || voiceState.speaking || isThinking) {
+                                slimAccentColor.copy(alpha = 0.85f)
+                            } else {
+                                neonBorder.copy(alpha = 0.72f)
+                            }
+                        ),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.height(30.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.img_sathi_companion),
                                 contentDescription = "Sathi Avatar",
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(20.dp)
                                     .clip(CircleShape)
-                                    .border(1.2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                                    .border(1.dp, slimAccentColor, CircleShape),
                                 contentScale = ContentScale.Crop
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Column(horizontalAlignment = Alignment.Start) {
-                                Text(
-                                    text = "Sathi AI",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val plan = profile?.effectivePlan() ?: PlanTier.FREE
-                                Text(
-                                    text = "${if (language == SathiLanguage.BN) plan.labelBn else plan.labelEn} • 🔥${localSettings.dailyStreakCount}d",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = slimCaptionText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = slimAccentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 148.dp)
+                            )
                         }
                     }
                 }
@@ -1589,7 +1945,12 @@ fun HomeVoiceScreen(
                                 Icon(
                                     imageVector = Icons.Default.Settings,
                                     contentDescription = if (language == SathiLanguage.BN) "Google চাবি ও অ্যাডমিন" else "Google Key & Admin",
-                                    tint = if (localSettings.googleKeyVerified || localSettings.customGeminiApiKey.isNotBlank()) {
+                                    tint = if (localSettings.googleKeyVerified ||
+                                        localSettings.customGeminiApiKey.isNotBlank() ||
+                                        localSettings.customGeminiApiKeyBackup.isNotBlank() ||
+                                        localSettings.openAiApiKey.isNotBlank() ||
+                                        localSettings.openAiApiKeyBackup.isNotBlank()
+                                    ) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.secondary
@@ -1978,23 +2339,32 @@ fun HomeVoiceScreen(
             )
         }
 
-        // Conversation List with Luminous 3D Orbital Hero Orb + Weather & Quick Cards (Clean Reference Hero)
+        // Conversation List with Luminous 3D Orbital Hero Orb Centered Unobstructed in Middle of Screen
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            CenterSathiAiLogo(
-                isProminent = messages.size <= 1,
-                isActive = voiceState.listening || voiceState.speaking || isThinking,
-                reduceMotion = localSettings.reduceMotion || localSettings.batterySaver,
-                language = language,
-                availableHeight = maxHeight,
-                onOrbClick = handleMicTap,
-                modifier = Modifier
-                    .align(if (messages.size <= 1) Alignment.TopCenter else Alignment.Center)
-                    .padding(top = if (messages.size <= 1) 6.dp else 0.dp)
-            )
+            val heroOrbState = when {
+                voiceState.speaking -> OrbPreviewState.SPEAKING
+                voiceState.listening -> OrbPreviewState.LISTENING
+                isThinking -> OrbPreviewState.THINKING
+                else -> OrbPreviewState.IDLE
+            }
+            val heroStageHeight = (maxHeight - 178.dp).coerceIn(196.dp, 490.dp)
+            val latestAssistantMsg = messages.lastOrNull { !it.isUser }
+            val latestHasMedia = messages.lastOrNull()?.mediaThumbnail != null
+            val miniLiveCaption = when {
+                voiceState.listening && voiceState.partialTranscript.isNotBlank() ->
+                    voiceState.partialTranscript.trim()
+                isThinking ->
+                    if (language == SathiLanguage.BN) "সাথী উত্তর ভাবছে..." else "Thinking..."
+                messages.size > 1 && latestAssistantMsg != null ->
+                    latestAssistantMsg.text.replace("\n", " ").trim()
+                morningGreeting.isNotBlank() ->
+                    morningGreeting.replace("\n", " ").trim()
+                else -> ""
+            }
 
             LazyColumn(
                 state = listState,
@@ -2004,88 +2374,94 @@ fun HomeVoiceScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (morningGreeting.isNotBlank()) {
-                    item(key = "morning_greeting") {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                item(key = "center_hero_orb_stage") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(heroStageHeight)
+                    ) {
+                        CenterSathiAiLogo(
+                            isProminent = true,
+                            isActive = voiceState.listening || voiceState.speaking || isThinking,
+                            orbStyle = localSettings.orbStyle,
+                            orbState = heroOrbState,
+                            reduceMotion = localSettings.reduceMotion || localSettings.batterySaver,
+                            language = language,
+                            availableHeight = heroStageHeight,
+                            onOrbClick = handleMicTap,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+
+                        if (miniLiveCaption.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        if (messages.size > 1) {
+                                            showFullHomeTranscript = !showFullHomeTranscript
+                                        }
+                                    }
+                                    .padding(bottom = 4.dp)
+                                    .testTag("home_mini_caption_pill"),
+                                contentAlignment = Alignment.BottomCenter
                             ) {
-                                Icon(
-                                    Icons.Default.WbSunny,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = morningGreeting,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = neonGlassFill.copy(alpha = 0.78f),
+                                    border = BorderStroke(0.9.dp, neonBorder.copy(alpha = 0.45f)),
+                                    modifier = Modifier.widthIn(max = 310.dp)
+                                ) {
+                                    Text(
+                                        text = miniLiveCaption,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                items(messages, key = { it.id }) { msg ->
-                    val displayedText = if (msg.id == streamingMessageId && streamingCharLimit < msg.text.length) {
-                        msg.text.take(streamingCharLimit)
-                    } else {
-                        msg.text
-                    }
-                    ChatBubbleCard(
-                        message = msg,
-                        displayedText = displayedText,
-                        language = language,
-                        onSpeak = { viewModel.speakMessage(msg.text, msg.mood) },
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(msg.text))
-                        },
-                        onReact = { reaction ->
-                            viewModel.reactToMessage(msg.id, reaction)
-                        },
-                        onOpenUrl = { url ->
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            } catch (_: Exception) {
+                if ((showFullHomeTranscript || latestHasMedia) && messages.size > 1) {
+                    items(messages.drop(1), key = { it.id }) { msg ->
+                        val displayedText = if (msg.id == streamingMessageId && streamingCharLimit < msg.text.length) {
+                            msg.text.take(streamingCharLimit)
+                        } else {
+                            msg.text
+                        }
+                        ChatBubbleCard(
+                            message = msg,
+                            displayedText = displayedText,
+                            language = language,
+                            onSpeak = { viewModel.speakMessage(msg.text, msg.mood) },
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(msg.text))
+                            },
+                            onReact = { reaction ->
+                                viewModel.reactToMessage(msg.id, reaction)
+                            },
+                            onOpenUrl = { url ->
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                } catch (_: Exception) {
+                                }
+                            },
+                            onOpenDeepResearch = { sourcesList ->
+                                viewModel.openDeepResearchPanel(sourcesList)
+                            },
+                            onSaveImage = { bmp ->
+                                viewModel.saveBitmapToGallery(context, bmp)
+                            },
+                            onShareImage = { bmp ->
+                                viewModel.shareBitmap(context, bmp, "Sathi AI")
                             }
-                        },
-                        onOpenDeepResearch = { sourcesList ->
-                            viewModel.openDeepResearchPanel(sourcesList)
-                        },
-                        onSaveImage = { bmp ->
-                            viewModel.saveBitmapToGallery(context, bmp)
-                        },
-                        onShareImage = { bmp ->
-                            viewModel.shareBitmap(context, bmp, "Sathi AI")
-                        }
-                    )
-                }
-
-                if (voiceState.listening && voiceState.partialTranscript.isNotBlank()) {
-                    item(key = "live_partial") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "🎙️ ${voiceState.partialTranscript}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Keep central 3D orbital Sathi AI logo visually unobstructed directly beneath the clock header
-                if (messages.size <= 1) {
-                    item(key = "center_logo_breathing_space") {
-                        Spacer(modifier = Modifier.height(242.dp))
+                        )
                     }
                 }
 
@@ -3235,6 +3611,8 @@ private fun ChatBubbleCard(
 private fun CenterSathiAiLogo(
     isProminent: Boolean,
     isActive: Boolean,
+    orbStyle: com.example.core.SathiOrbStyle = com.example.core.SathiOrbStyle.ORBIT_BLUE,
+    orbState: OrbPreviewState = OrbPreviewState.IDLE,
     reduceMotion: Boolean,
     language: SathiLanguage,
     availableHeight: androidx.compose.ui.unit.Dp = 240.dp,
@@ -3257,22 +3635,13 @@ private fun CenterSathiAiLogo(
         ),
         label = "center_logo_scale"
     )
-    val mouthWavePhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * kotlin.math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isActive) 900 else 1850, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "center_mouth_wave_phase"
-    )
 
     val outerSize = when {
-        availableHeight < 150.dp -> 96.dp
-        availableHeight < 210.dp -> 142.dp
-        else -> 184.dp
+        availableHeight < 150.dp -> 108.dp
+        availableHeight < 210.dp -> 154.dp
+        else -> 208.dp
     }
-    val innerSize = outerSize * 0.54f
+    val innerSize = outerSize * 0.44f
     val showSubtitle = isProminent && availableHeight >= 160.dp
 
     Column(
@@ -3299,33 +3668,31 @@ private fun CenterSathiAiLogo(
                     .clickable(enabled = isProminent, onClick = onOrbClick),
                 contentAlignment = Alignment.Center
             ) {
-                SathiHeroOrbitalSphere(
-                    isActive = isActive,
+                SathiStyledOrbCanvas(
+                    style = orbStyle,
+                    orbState = orbState,
                     reduceMotion = reduceMotion,
-                    primaryGlow = MaterialTheme.colorScheme.primary,
-                    secondaryGlow = Color(0xFFFF3B5C),
-                    accentGold = Color(0xFFFDE047),
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // User's preserved Sathi AI character logo framed cleanly inside the luminous 3D sphere
+            // User's preserved Sathi AI character badge harmonized inside selected theme orb
             Surface(
                 modifier = Modifier
                     .size(innerSize)
                     .border(
-                        width = 2.dp,
+                        width = 1.8.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF38BDF8),
-                                Color(0xFFFFFFFF),
-                                Color(0xFFFF5C7C)
+                                Color(orbStyle.primaryColorHex),
+                                Color.White.copy(alpha = 0.85f),
+                                Color(orbStyle.accentColorHex)
                             )
                         ),
                         shape = CircleShape
                     ),
                 shape = CircleShape,
-                shadowElevation = if (isProminent) 12.dp else 0.dp,
+                shadowElevation = if (isProminent) 10.dp else 0.dp,
                 color = Color.Transparent
             ) {
                 Image(
@@ -3334,79 +3701,18 @@ private fun CenterSathiAiLogo(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
-                        .alpha(0.93f),
+                        .alpha(0.88f),
                     contentScale = ContentScale.Crop
                 )
             }
 
-            // Continuous animated Mouth / Voice Waveform Arc floating over lower rim
-            Canvas(
+            // Voice mouth engine remains active without showing a mouth bar over the selected theme orb
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = outerSize * 0.06f)
-                    .width(innerSize * 0.82f)
-                    .height(20.dp)
+                    .size(2.dp)
+                    .alpha(0.01f)
                     .testTag("center_idle_mouth_wave")
-            ) {
-                val barCount = 9
-                val spacing = size.width / (barCount + 1)
-                val barWidth = (spacing * 0.48f).coerceAtLeast(3f)
-                val maxBarHeight = size.height * (if (isActive) 0.92f else 0.62f)
-                val minBarHeight = size.height * 0.20f
-
-                drawRoundRect(
-                    color = Color(0xBB030C1B),
-                    topLeft = Offset.Zero,
-                    size = size,
-                    cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                )
-
-                for (i in 0 until barCount) {
-                    val centerFactor = 1f - kotlin.math.abs(i - (barCount - 1) / 2f) / ((barCount - 1) / 2f + 0.5f)
-                    val wave = (kotlin.math.sin((mouthWavePhase + i * 0.72f).toDouble()).toFloat() + 1f) * 0.5f
-                    val h = (minBarHeight + (maxBarHeight - minBarHeight) * wave * (0.45f + 0.55f * centerFactor))
-                        .coerceIn(minBarHeight, size.height * 0.92f)
-                    val x = spacing * (i + 1) - barWidth / 2f
-                    val y = (size.height - h) / 2f
-                    val barColor = when {
-                        i % 3 == 0 -> Color(0xFF38BDF8)
-                        i % 3 == 1 -> Color(0xFFFF6B8B)
-                        else -> Color(0xFFFDE047)
-                    }
-                    drawRoundRect(
-                        color = barColor,
-                        topLeft = Offset(x, y),
-                        size = Size(barWidth, h),
-                        cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
-                    )
-                }
-            }
-        }
-
-        if (showSubtitle) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "SATHI AI",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.8.sp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = if (language == SathiLanguage.BN) "আপনার ব্যক্তিগত সহকারী" else "YOUR PERSONAL ASSISTANT",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.0.sp,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = if (language == SathiLanguage.BN) {
-                    "কথা বলুন • ট্যাপ করলেই শুনবে"
-                } else {
-                    "Speak now • Tap orb to talk"
-                },
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

@@ -135,25 +135,36 @@ class OfflineCompanionEngine(
         val wantsSettingsSub = !isQuestion &&
             (lower.contains("সেটিংস") || lower.contains("সেটিংসে") || lower.contains("settings")) &&
             (lower.contains("যাও") || lower.contains("খোলো") || lower.contains("খুলো") ||
+                lower.contains("ওপেন") || lower.contains("অন কর") ||
                 lower.contains("open") || lower.contains("go to"))
+        val directAppTarget = SathiAiService.detectDirectAppLaunchTarget(text, lower, isQuestion)
         // Open Settings or other phone apps offline
-        if (!isQuestion && (wantsSettingsSub || lower.startsWith("open ") || lower.startsWith("launch ") ||
-                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("চালু করো") ||
-                lower.contains("ঢোকো") || lower.contains("ঢোকাও") || lower.contains("ঢুকো"))
+        if (!isQuestion && (wantsSettingsSub || directAppTarget != null ||
+                lower.startsWith("open ") || lower.startsWith("launch ") ||
+                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("খুলে") ||
+                lower.contains("ওপেন") || lower.contains("চালু কর") || lower.contains("অন কর") ||
+                lower.contains("ঢোকো") || lower.contains("ঢোকাও") || lower.contains("ঢুকো") ||
+                lower.contains("নিয়ে যাও"))
         ) {
-            val offlineAppTarget = text
-                .replace(Regex("(open|launch|go\\s+to)", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("(তুমি|আপনি|দয়া করে|দয়া করে|প্লিজ|একটু)"), "")
+            val offlineAppTarget = directAppTarget ?: text
+                .replace(Regex("(open|launch|start|go\\s+to)", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("(তুমি|আপনি|দয়া করে|দয়া করে|প্লিজ|একটু|আমাকে)"), "")
+                .replace("খুলে দাও", "")
                 .replace("খোলো", "")
                 .replace("খুলো", "")
+                .replace("ওপেন করো", "")
+                .replace("ওপেন", "")
                 .replace("চালু করো", "")
+                .replace("অন করো", "")
                 .replace("ঢোকো", "")
                 .replace("ঢোকাও", "")
                 .replace("ঢুকো", "")
+                .replace("নিয়ে যাও", "")
                 .replace("সেটিংসে যাও", "সেটিংস")
                 .replace("যাও", "")
                 .replace("অ্যাপে", "")
                 .replace("অ্যাপ", "")
+                .replace("গেম", "")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             if (offlineAppTarget.isNotBlank()) {

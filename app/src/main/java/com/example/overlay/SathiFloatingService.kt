@@ -78,6 +78,11 @@ class SathiFloatingService : Service() {
     private var voiceController: VoiceController? = null
 
     private var cachedApiKey: String = ""
+    private var cachedGeminiBackupKey: String = ""
+    private var cachedOpenAiApiKey: String = ""
+    private var cachedOpenAiBackupKey: String = ""
+    private var cachedSearchApiKey: String = ""
+    private var cachedAiProviderMode: com.example.core.SathiAiProviderMode = com.example.core.SathiAiProviderMode.AUTO
     private var cachedSystemPrompt: String = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT
     private var cachedAutoExecute: Boolean = true
     private var cachedLanguage: SathiLanguage = SathiLanguage.BN
@@ -118,11 +123,19 @@ class SathiFloatingService : Service() {
             launch {
                 preferences.settingsFlow.collect { s ->
                     cachedApiKey = s.customGeminiApiKey
+                    cachedGeminiBackupKey = s.customGeminiApiKeyBackup
+                    cachedOpenAiApiKey = s.openAiApiKey
+                    cachedOpenAiBackupKey = s.openAiApiKeyBackup
+                    cachedSearchApiKey = s.searchApiKey
+                    cachedAiProviderMode = s.aiProviderMode
                     cachedSystemPrompt = s.customSystemPrompt
                     cachedAutoExecute = s.autoExecuteActions
                     cachedAutoVoice = s.autoVoiceEnabled
                     voiceController?.setAutoVoiceEnabled(s.autoVoiceEnabled)
                     voiceController?.setStartEndSoundsEnabled(s.startEndSoundsEnabled)
+                    voiceController?.setElevenLabsApiKey(s.elevenLabsApiKey)
+                    voiceController?.setElevenLabsBackupApiKey(s.elevenLabsApiKeyBackup)
+                    voiceController?.setElevenLabsVoiceId(s.elevenLabsVoiceId)
                     cachedLanguage = SathiLanguage.fromCode(s.preferredLanguageFallback)
                     cachedVoice = SathiVoiceProfile.fromCode(s.preferredVoiceFallback)
                     cachedOrbStyle = s.orbStyle
@@ -152,7 +165,7 @@ class SathiFloatingService : Service() {
                         speaking = vs.speaking
                     )
                     if (vs.micConflictDetected) {
-                        statusTextView?.text = "🎙️ অন্য অ্যাপ মাইক্রোফোন ব্যবহার করছে — অপেক্ষা করছি..."
+                        statusTextView?.text = "অন্য অ্যাপ মাইক ব্যবহার করছে — অপেক্ষা করছি..."
                     } else if (vs.listening) {
                         statusTextView?.text = "শুনছি বস... বলুন"
                     } else if (vs.speaking) {
@@ -476,7 +489,7 @@ class SathiFloatingService : Service() {
             }
         }
         val waveBar = FloatingVoiceWaveBarView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(22)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(24)).apply {
                 marginEnd = dp(8)
             }
             val vs = voiceController?.state?.value
@@ -487,9 +500,9 @@ class SathiFloatingService : Service() {
         val mouthLabel = TextView(this).apply {
             val vs = voiceController?.state?.value
             text = when {
-                vs?.speaking == true -> "🔊 সাথী বলছে..."
-                vs?.listening == true -> "🔴 শুনছি বস..."
-                else -> "🎙️ মাউথ সেকশন"
+                vs?.speaking == true -> "সাথী বলছে..."
+                vs?.listening == true -> "শুনছি বস..."
+                else -> "ট্যাপ করে বলুন"
             }
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -638,7 +651,11 @@ class SathiFloatingService : Service() {
                         language = cachedLanguage,
                         isScreenCapture = true,
                         apiKey = cachedApiKey,
-                        screenTextContext = accessibilityContext
+                        screenTextContext = accessibilityContext,
+                        openAiApiKey = cachedOpenAiApiKey,
+                        aiProviderMode = cachedAiProviderMode,
+                        geminiBackupApiKey = cachedGeminiBackupKey,
+                        openAiBackupApiKey = cachedOpenAiBackupKey
                     ).getOrElse { err ->
                         accessibilityContext.ifBlank {
                             err.localizedMessage ?: "বস, স্ক্রিন বিশ্লেষণ করা যায়নি।"
@@ -691,18 +708,26 @@ class SathiFloatingService : Service() {
                     webSources = emptyList(),
                     allowLongTermMemory = false,
                     apiKey = cachedApiKey,
-                    customSystemPrompt = cachedSystemPrompt
+                    customSystemPrompt = cachedSystemPrompt,
+                    openAiApiKey = cachedOpenAiApiKey,
+                    aiProviderMode = cachedAiProviderMode,
+                    geminiBackupApiKey = cachedGeminiBackupKey,
+                    openAiBackupApiKey = cachedOpenAiBackupKey
                 )
                 val turn = result.getOrElse { err ->
                     val errText = err.localizedMessage?.takeIf { it.isNotBlank() }
-                        ?: "দুঃখিত বস, উত্তর তৈরি করা যায়নি। ইন্টারনেট বা Google API Key পরীক্ষা করুন।"
+                        ?: "দুঃখিত বস, উত্তর তৈরি করা যায়নি। ইন্টারনেট বা API Key পরীক্ষা করুন।"
                     appendFloatingChatLine(isUser = false, errText)
                     statusTextView?.text = "উত্তর আনা যায়নি"
                     voiceController?.speak(errText, cachedLanguage, cachedVoice, SathiMood.COMFORTING)
                     return@launch
                 }
                 val finalTurn = if (turn.actionType == PhoneActionType.WEB_SEARCH) {
-                    val sources = webSearchService.searchWeb(turn.actionParam.ifBlank { query }, cachedLanguage)
+                    val sources = webSearchService.searchWeb(
+                        query = turn.actionParam.ifBlank { query },
+                        language = cachedLanguage,
+                        searchApiKey = cachedSearchApiKey
+                    )
                     if (sources.isNotEmpty()) {
                         aiService.generateCompanionReply(
                             userMessage = enrichedMessage,
@@ -713,7 +738,11 @@ class SathiFloatingService : Service() {
                             webSources = sources,
                             allowLongTermMemory = false,
                             apiKey = cachedApiKey,
-                            customSystemPrompt = cachedSystemPrompt
+                            customSystemPrompt = cachedSystemPrompt,
+                            openAiApiKey = cachedOpenAiApiKey,
+                            aiProviderMode = cachedAiProviderMode,
+                            geminiBackupApiKey = cachedGeminiBackupKey,
+                            openAiBackupApiKey = cachedOpenAiBackupKey
                         ).getOrElse { turn }
                     } else {
                         turn.copy(

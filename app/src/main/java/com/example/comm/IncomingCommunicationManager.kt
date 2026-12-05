@@ -1,5 +1,6 @@
 package com.example.comm
 
+import com.example.core.SathiAiProviderMode
 import com.example.data.SathiAiService
 import com.example.model.SathiLanguage
 import java.util.UUID
@@ -189,7 +190,11 @@ object IncomingCommunicationManager {
         apiKey: String,
         language: SathiLanguage,
         aiService: SathiAiService = SathiAiService(),
-        autoRepliedViaSystem: Boolean = false
+        autoRepliedViaSystem: Boolean = false,
+        openAiApiKey: String = "",
+        aiProviderMode: SathiAiProviderMode = SathiAiProviderMode.AUTO,
+        geminiBackupApiKey: String = "",
+        openAiBackupApiKey: String = ""
     ): IncomingCommRecord? {
         val cleanSender = sender.trim().ifBlank { "অজানা ব্যক্তি" }
         val cleanText = incomingText.trim()
@@ -210,7 +215,9 @@ object IncomingCommunicationManager {
         var finalDialogue = fallbackDialogue
         var finalSummary = extractCoreInquirySummary(cleanSender, cleanText, appName, type, language)
 
-        if (apiKey.isNotBlank() && cleanText.isNotBlank()) {
+        val hasAnyKey = apiKey.isNotBlank() || geminiBackupApiKey.isNotBlank() ||
+            openAiApiKey.isNotBlank() || openAiBackupApiKey.isNotBlank()
+        if (hasAnyKey && cleanText.isNotBlank()) {
             val prompt = buildString {
                 append("একটি ${type.labelBn} এসেছে ($appName) '$cleanSender'-এর কাছ থেকে: \"$cleanText\"।\n")
                 append("১) 'DIALOGUE:' লাইনে বসের সহকারী হিসেবে প্রেরককে বিনয়ী ও সংক্ষিপ্ত বাংলা উত্তর দাও যেন মূল প্রয়োজনটি স্পষ্ট হয়।\n")
@@ -223,7 +230,11 @@ object IncomingCommunicationManager {
                 memories = emptyList(),
                 recentHistory = emptyList(),
                 allowLongTermMemory = false,
-                apiKey = apiKey
+                apiKey = apiKey,
+                openAiApiKey = openAiApiKey,
+                aiProviderMode = aiProviderMode,
+                geminiBackupApiKey = geminiBackupApiKey,
+                openAiBackupApiKey = openAiBackupApiKey
             ).getOrNull()
 
             val aiText = aiTurn?.replyText.orEmpty()

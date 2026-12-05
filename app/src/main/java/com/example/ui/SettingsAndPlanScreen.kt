@@ -23,14 +23,18 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
@@ -44,6 +48,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OndemandVideo
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -83,6 +88,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -92,14 +98,19 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.comm.SathiNotificationListenerService
 import com.example.core.OfflinePackState
 import com.example.core.OfflinePackTier
+import com.example.core.SathiAiProviderMode
 import com.example.core.SathiPreferences
 import com.example.core.SathiThemeMode
 import com.example.data.SathiAiService
+import com.example.data.WebSearchService
 import com.example.model.PlanTier
 import com.example.model.SathiLanguage
 import com.example.model.SathiMood
@@ -124,6 +135,12 @@ fun SettingsAndPlanScreen(
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val isThinking by viewModel.isThinking.collectAsStateWithLifecycle()
     val googleKeyCheckState by viewModel.googleKeyCheckState.collectAsStateWithLifecycle()
+    val googleBackupKeyCheckState by viewModel.googleBackupKeyCheckState.collectAsStateWithLifecycle()
+    val openAiKeyCheckState by viewModel.openAiKeyCheckState.collectAsStateWithLifecycle()
+    val openAiBackupKeyCheckState by viewModel.openAiBackupKeyCheckState.collectAsStateWithLifecycle()
+    val searchKeyCheckState by viewModel.searchKeyCheckState.collectAsStateWithLifecycle()
+    val elevenLabsKeyCheckState by viewModel.elevenLabsKeyCheckState.collectAsStateWithLifecycle()
+    val elevenLabsBackupKeyCheckState by viewModel.elevenLabsBackupKeyCheckState.collectAsStateWithLifecycle()
     val isOwnerAdmin by viewModel.isOwnerAdmin.collectAsStateWithLifecycle()
     val downloadStatus by viewModel.offlineDownloadStatus.collectAsStateWithLifecycle()
     val floatingRunning by SathiFloatingService.isRunning.collectAsStateWithLifecycle()
@@ -141,6 +158,26 @@ fun SettingsAndPlanScreen(
     var geminiKeyInput by remember { mutableStateOf(localSettings.customGeminiApiKey) }
     var showGeminiKey by remember { mutableStateOf(true) }
     var keyPasteNotice by remember { mutableStateOf<String?>(null) }
+    var geminiBackupKeyInput by remember { mutableStateOf(localSettings.customGeminiApiKeyBackup) }
+    var showGeminiBackupKey by remember { mutableStateOf(true) }
+    var geminiBackupPasteNotice by remember { mutableStateOf<String?>(null) }
+    var openAiKeyInput by remember { mutableStateOf(localSettings.openAiApiKey) }
+    var showOpenAiKey by remember { mutableStateOf(true) }
+    var openAiPasteNotice by remember { mutableStateOf<String?>(null) }
+    var openAiBackupKeyInput by remember { mutableStateOf(localSettings.openAiApiKeyBackup) }
+    var showOpenAiBackupKey by remember { mutableStateOf(true) }
+    var openAiBackupPasteNotice by remember { mutableStateOf<String?>(null) }
+    var searchKeyInput by remember { mutableStateOf(localSettings.searchApiKey) }
+    var showSearchKey by remember { mutableStateOf(true) }
+    var searchPasteNotice by remember { mutableStateOf<String?>(null) }
+    var elevenLabsKeyInput by remember { mutableStateOf(localSettings.elevenLabsApiKey) }
+    var showElevenLabsKey by remember { mutableStateOf(true) }
+    var elevenLabsPasteNotice by remember { mutableStateOf<String?>(null) }
+    var elevenLabsBackupKeyInput by remember { mutableStateOf(localSettings.elevenLabsApiKeyBackup) }
+    var showElevenLabsBackupKey by remember { mutableStateOf(true) }
+    var elevenLabsBackupPasteNotice by remember { mutableStateOf<String?>(null) }
+    var elevenLabsVoiceIdInput by remember { mutableStateOf(localSettings.elevenLabsVoiceId) }
+    var showVoiceElevenLabsGuideDialog by remember { mutableStateOf(false) }
     var codeInput by remember { mutableStateOf("") }
     var customTopicInput by remember { mutableStateOf("") }
     var systemPromptInput by remember(localSettings.customSystemPrompt) {
@@ -226,6 +263,41 @@ fun SettingsAndPlanScreen(
     LaunchedEffect(localSettings.customGeminiApiKey) {
         if (localSettings.customGeminiApiKey.isNotBlank() && geminiKeyInput.isBlank()) {
             geminiKeyInput = localSettings.customGeminiApiKey
+        }
+    }
+    LaunchedEffect(localSettings.customGeminiApiKeyBackup) {
+        if (localSettings.customGeminiApiKeyBackup.isNotBlank() && geminiBackupKeyInput.isBlank()) {
+            geminiBackupKeyInput = localSettings.customGeminiApiKeyBackup
+        }
+    }
+    LaunchedEffect(localSettings.openAiApiKey) {
+        if (localSettings.openAiApiKey.isNotBlank() && openAiKeyInput.isBlank()) {
+            openAiKeyInput = localSettings.openAiApiKey
+        }
+    }
+    LaunchedEffect(localSettings.openAiApiKeyBackup) {
+        if (localSettings.openAiApiKeyBackup.isNotBlank() && openAiBackupKeyInput.isBlank()) {
+            openAiBackupKeyInput = localSettings.openAiApiKeyBackup
+        }
+    }
+    LaunchedEffect(localSettings.searchApiKey) {
+        if (localSettings.searchApiKey.isNotBlank() && searchKeyInput.isBlank()) {
+            searchKeyInput = localSettings.searchApiKey
+        }
+    }
+    LaunchedEffect(localSettings.elevenLabsApiKey) {
+        if (localSettings.elevenLabsApiKey.isNotBlank() && elevenLabsKeyInput.isBlank()) {
+            elevenLabsKeyInput = localSettings.elevenLabsApiKey
+        }
+    }
+    LaunchedEffect(localSettings.elevenLabsApiKeyBackup) {
+        if (localSettings.elevenLabsApiKeyBackup.isNotBlank() && elevenLabsBackupKeyInput.isBlank()) {
+            elevenLabsBackupKeyInput = localSettings.elevenLabsApiKeyBackup
+        }
+    }
+    LaunchedEffect(localSettings.elevenLabsVoiceId) {
+        if (localSettings.elevenLabsVoiceId.isNotBlank() && elevenLabsVoiceIdInput.isBlank()) {
+            elevenLabsVoiceIdInput = localSettings.elevenLabsVoiceId
         }
     }
 
@@ -360,6 +432,103 @@ fun SettingsAndPlanScreen(
         )
     }
 
+    if (showVoiceElevenLabsGuideDialog) {
+        Dialog(
+            onDismissRequest = { showVoiceElevenLabsGuideDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OndemandVideo,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (language == SathiLanguage.BN) "ElevenLabs ভয়েসওভার ভিডিও ও সেটআপ" else "ElevenLabs Voiceover Video & Setup",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ApiKeyVideoTutorialPlayer(
+                            language = language,
+                            initialChapter = VideoProviderChapter.ELEVENLABS,
+                            compact = true,
+                            onSpeakNarration = { narration -> viewModel.speakMessage(narration, SathiMood.WARM) },
+                            cardTestTag = "voice_guide_video_card",
+                            playButtonTestTag = "voice_guide_play_video_button"
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://elevenlabs.io/app/settings/api-keys"))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (language == SathiLanguage.BN) "API Key নিয়ে আসুন (elevenlabs.io)" else "Get API Key (elevenlabs.io)")
+                        }
+                        OutlinedTextField(
+                            value = elevenLabsKeyInput,
+                            onValueChange = { elevenLabsKeyInput = SathiAiService.sanitizeElevenLabsKeyInput(it) },
+                            label = { Text("ElevenLabs API Key (sk_...)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showVoiceElevenLabsGuideDialog = false }) {
+                            Text(if (language == SathiLanguage.BN) "বন্ধ" else "Close")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(onClick = {
+                            val cleaned = SathiAiService.sanitizeElevenLabsKeyInput(elevenLabsKeyInput)
+                            elevenLabsKeyInput = cleaned
+                            viewModel.saveAndVerifyElevenLabsApiKey(cleaned)
+                            showVoiceElevenLabsGuideDialog = false
+                        }) {
+                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও চালু" else "Save & Verify")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     val qLower = settingsQuery.trim().lowercase()
     fun matches(vararg keys: String): Boolean =
         qLower.isBlank() || keys.any { it.lowercase().contains(qLower) }
@@ -373,7 +542,8 @@ fun SettingsAndPlanScreen(
 
     LazyColumn(
         modifier = modifier
-            .fillMaxSize(),
+            .fillMaxSize()
+            .testTag("settings_main_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -813,6 +983,51 @@ fun SettingsAndPlanScreen(
                         }
                     }
 
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.OndemandVideo,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (language == SathiLanguage.BN) {
+                                        if (localSettings.elevenLabsKeyVerified) "ElevenLabs ভয়েসওভার সক্রিয় ✓" else "ElevenLabs থেকে ভয়েসওভার নিন (ভিডিও)"
+                                    } else {
+                                        if (localSettings.elevenLabsKeyVerified) "ElevenLabs Voice Active ✓" else "Get ElevenLabs Voiceover (Video)"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            TextButton(
+                                onClick = { showVoiceElevenLabsGuideDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("voice_section_elevenlabs_video_button")
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "ভিডিও দেখুন" else "Watch Video")
+                            }
+                        }
+                    }
+
                     Text(
                         text = if (language == SathiLanguage.BN) {
                             "কণ্ঠস্বর নির্বাচন (লাইসেন্সকৃত ও সিন্থেটিক কণ্ঠ):"
@@ -1202,8 +1417,148 @@ fun SettingsAndPlanScreen(
         }
         }
 
-        // 2b. Optional Gemini Cloud AI Key (Zero-Setup works without it; paste key for full Google Search + Vision)
-        if (matches("gemini", "api", "key", "google", "search", "চাবি", "জেমিনি")) {
+        // 2b. Unified Multi-Provider AI, Search & Voice API Key Hub (Video Guide + 3 Modes + Dual Backup Keys)
+        if (matches("gemini", "openai", "elevenlabs", "api", "key", "google", "search", "video", "mode", "auto", "backup", "চাবি", "জেমিনি", "ওপেন", "ইলেভেন", "ভিডিও", "সার্চ", "মোড", "অটো", "ব্যাকআপ", "গুগল")) {
+        fun openProviderUrl(url: String) {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+
+        fun readClipboardText(): String {
+            val fromCompose = composeClipboard.getText()?.text.orEmpty()
+            val fromSystem = runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            }.getOrDefault("")
+            return fromCompose.ifBlank { fromSystem }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (language == SathiLanguage.BN) {
+                                "API Key সেটআপ (Google, OpenAI, সার্চ ও ElevenLabs)"
+                            } else {
+                                "API Key Setup (Google, OpenAI, Search & ElevenLabs)"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // TOP: Interactive In-App Video Tutorial Player (Google AI Studio, OpenAI, Search API, ElevenLabs Voiceover)
+                    ApiKeyVideoTutorialPlayer(
+                        language = language,
+                        initialChapter = VideoProviderChapter.GOOGLE,
+                        compact = false,
+                        onSpeakNarration = { narration -> viewModel.speakMessage(narration, SathiMood.WARM) },
+                        cardTestTag = "api_key_video_tutorial_card",
+                        playButtonTestTag = "watch_api_key_video_button"
+                    )
+                }
+            }
+        }
+
+        // 0b. 3 AI ROUTING MODES CARD (Auto Failover Mode, Google Only, OpenAI Only)
+        item {
+            val gCount = listOf(localSettings.customGeminiApiKey, localSettings.customGeminiApiKeyBackup).count { it.isNotBlank() }
+            val oCount = listOf(localSettings.openAiApiKey, localSettings.openAiApiKeyBackup).count { it.isNotBlank() }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.testTag("api_mode_selector_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (language == SathiLanguage.BN) {
+                            "এআই মোড (৩টি মোড ও অটো-লিমিট পরিবর্তন)"
+                        } else {
+                            "AI Routing Mode (3 Modes & Auto Failover)"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SathiAiProviderMode.entries.forEach { mode ->
+                            val selected = localSettings.aiProviderMode == mode
+                            val tag = when (mode) {
+                                SathiAiProviderMode.AUTO -> "api_mode_auto_button"
+                                SathiAiProviderMode.GOOGLE_ONLY -> "api_mode_google_button"
+                                SathiAiProviderMode.OPENAI_ONLY -> "api_mode_openai_button"
+                            }
+                            Surface(
+                                onClick = { viewModel.setAiProviderMode(mode) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp)
+                                    .testTag(tag)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (language == SathiLanguage.BN) mode.labelBn else mode.labelEn,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (language == SathiLanguage.BN) {
+                            localSettings.aiProviderMode.descBn
+                        } else {
+                            localSettings.aiProviderMode.descEn
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (language == SathiLanguage.BN) {
+                            "যুক্ত চাবি: Google ($gCount/২) • OpenAI ($oCount/২) • সার্চ (${if (localSettings.searchApiKey.isNotBlank()) "১" else "অটো"})"
+                        } else {
+                            "Connected slots: Google ($gCount/2) • OpenAI ($oCount/2) • Search (${if (localSettings.searchApiKey.isNotBlank()) "1" else "Free Auto"})"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // 1. GOOGLE API KEY (Gemini AI Studio - Primary Key #1 + Backup Key #2)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -1213,37 +1568,40 @@ fun SettingsAndPlanScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = if (language == SathiLanguage.BN) {
-                                "গুগল জেমিনি সার্চ ও এআই ব্রেইন (ঐচ্ছিক)"
-                            } else {
-                                "Google Gemini Search & AI Brain (Optional)"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            text = if (language == SathiLanguage.BN) "১. Google API Key (AI Studio)" else "1. Google API Key (AI Studio)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
                         )
+                        OutlinedButton(
+                            onClick = { openProviderUrl("https://aistudio.google.com/app/apikey") },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("get_google_api_key_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (language == SathiLanguage.BN) "API Key নিয়ে আসুন" else "Get API Key",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
-                    Text(
-                        text = if (language == SathiLanguage.BN) {
-                            "Google API Key সেটআপ ও যাচাই করলেই সাথী এআই সরাসরি জেমিনির মতো সম্পূর্ণ বুদ্ধিমত্তা, Google সার্চ, উদাহরণ থেকে ছবি তৈরি ও সর্বোচ্চ ২ জিবি স্মার্ট জ্ঞান ভান্ডার স্বয়ংক্রিয়ভাবে চালু করবে।"
-                        } else {
-                            "Verifying your Google API Key automatically activates full Gemini intelligence, Google Search, reference image generation, and syncs the Smart Knowledge Brain (up to 2 GB cap)."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
                         value = geminiKeyInput,
                         onValueChange = { raw ->
                             geminiKeyInput = SathiAiService.sanitizeApiKeyInput(raw)
                             keyPasteNotice = null
                         },
-                        label = {
-                            Text(if (language == SathiLanguage.BN) "Google API Key (AIza...)" else "Google API Key (AIza...)")
-                        },
+                        label = { Text(if (language == SathiLanguage.BN) "Google চাবি #১ (AIza...)" else "Google Key #1 (AIza...)") },
                         placeholder = { Text("AIza...") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -1269,12 +1627,7 @@ fun SettingsAndPlanScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val fromCompose = composeClipboard.getText()?.text.orEmpty()
-                                val fromSystem = runCatching {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                                }.getOrDefault("")
-                                val cleaned = SathiAiService.sanitizeApiKeyInput(fromCompose.ifBlank { fromSystem })
+                                val cleaned = SathiAiService.sanitizeApiKeyInput(readClipboardText())
                                 if (cleaned.isBlank()) {
                                     keyPasteNotice = if (language == SathiLanguage.BN) "ক্লিপবোর্ডে কোনো চাবি কপি করা নেই।" else "Clipboard is empty."
                                 } else {
@@ -1289,12 +1642,7 @@ fun SettingsAndPlanScreen(
                         ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (language == SathiLanguage.BN) "পেস্ট" else "Paste",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         Button(
                             onClick = {
@@ -1308,12 +1656,7 @@ fun SettingsAndPlanScreen(
                                 .weight(1.45f)
                                 .testTag("save_gemini_key_button")
                         ) {
-                            Text(
-                                text = if (language == SathiLanguage.BN) "সংরক্ষণ ও যাচাই" else "Save & Verify",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও যাচাই" else "Save & Verify", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         if (localSettings.customGeminiApiKey.isNotBlank()) {
                             OutlinedButton(
@@ -1325,38 +1668,803 @@ fun SettingsAndPlanScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(0.72f)
                             ) {
-                                Text(
-                                    text = if (language == SathiLanguage.BN) "মুছুন" else "Clear",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
                     if (!keyPasteNotice.isNullOrBlank()) {
+                        Text(keyPasteNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    when (val gs = googleKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "Google চাবি #১ যাচাই হচ্ছে..." else "Verifying Google Key #1...", style = MaterialTheme.typography.bodySmall)
+                        is GoogleKeyCheckState.Connected -> Text("✓ ${gs.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        is GoogleKeyCheckState.Failed -> Text(gs.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        GoogleKeyCheckState.Idle -> if (localSettings.googleKeyVerified && localSettings.customGeminiApiKey.isNotBlank()) {
+                            Text(if (language == SathiLanguage.BN) "✓ Google চাবি #১ সংরক্ষিত ও সক্রিয়" else "✓ Google Key #1 active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    Text(
+                        text = if (language == SathiLanguage.BN) "ব্যাকআপ Google চাবি #২ (প্রথমটির লিমিট শেষ হলে অটো চালু)" else "Backup Google Key #2 (Auto Failover)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedTextField(
+                        value = geminiBackupKeyInput,
+                        onValueChange = { raw ->
+                            geminiBackupKeyInput = SathiAiService.sanitizeApiKeyInput(raw)
+                            geminiBackupPasteNotice = null
+                        },
+                        label = { Text(if (language == SathiLanguage.BN) "Google ব্যাকআপ চাবি #২ (AIza...)" else "Google Backup Key #2 (AIza...)") },
+                        placeholder = { Text("AIza...") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false
+                        ),
+                        visualTransformation = if (showGeminiBackupKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showGeminiBackupKey = !showGeminiBackupKey }) {
+                                Icon(
+                                    imageVector = if (showGeminiBackupKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showGeminiBackupKey) "Hide backup Google key" else "Show backup Google key"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_gemini_key_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeApiKeyInput(readClipboardText())
+                                if (cleaned.isBlank()) {
+                                    geminiBackupPasteNotice = if (language == SathiLanguage.BN) "ক্লিপবোর্ডে কোনো চাবি কপি করা নেই।" else "Clipboard is empty."
+                                } else {
+                                    geminiBackupKeyInput = cleaned
+                                    geminiBackupPasteNotice = if (language == SathiLanguage.BN) "ব্যাকআপ চাবি পেস্ট হয়েছে! এখন সংরক্ষণ ও যাচাই চাপুন।" else "Backup key pasted! Tap Save & Verify."
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("paste_backup_gemini_key_button")
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeApiKeyInput(geminiBackupKeyInput)
+                                geminiBackupKeyInput = cleaned
+                                geminiBackupPasteNotice = null
+                                viewModel.saveAndVerifyGoogleBackupApiKey(cleaned)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .testTag("save_backup_gemini_key_button")
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "ব্যাকআপ যাচাই" else "Save Backup", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (localSettings.customGeminiApiKeyBackup.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    geminiBackupKeyInput = ""
+                                    geminiBackupPasteNotice = null
+                                    viewModel.saveAndVerifyGoogleBackupApiKey("")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.72f)
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (!geminiBackupPasteNotice.isNullOrBlank()) {
+                        Text(geminiBackupPasteNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    when (val gbs = googleBackupKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "ব্যাকআপ চাবি #২ যাচাই হচ্ছে..." else "Verifying Backup Key #2...", style = MaterialTheme.typography.bodySmall)
+                        is GoogleKeyCheckState.Connected -> Text("✓ ${gbs.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        is GoogleKeyCheckState.Failed -> Text(gbs.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        GoogleKeyCheckState.Idle -> if (localSettings.googleBackupKeyVerified && localSettings.customGeminiApiKeyBackup.isNotBlank()) {
+                            Text(if (language == SathiLanguage.BN) "✓ Google ব্যাকআপ চাবি #২ সক্রিয়" else "✓ Google Backup Key #2 active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. OPENAI API KEY (ChatGPT / GPT-4o - Primary Key #1 + Backup Key #2)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
-                            text = keyPasteNotice.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = if (language == SathiLanguage.BN) "২. OpenAI API Key (ChatGPT)" else "2. OpenAI API Key (ChatGPT)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { openProviderUrl("https://platform.openai.com/api-keys") },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("get_openai_api_key_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (language == SathiLanguage.BN) "API Key নিয়ে আসুন" else "Get API Key",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = openAiKeyInput,
+                        onValueChange = { raw ->
+                            openAiKeyInput = SathiAiService.sanitizeOpenAiKeyInput(raw)
+                            openAiPasteNotice = null
+                        },
+                        label = { Text(if (language == SathiLanguage.BN) "OpenAI চাবি #১ (sk-...)" else "OpenAI Key #1 (sk-...)") },
+                        placeholder = { Text("sk-...") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false
+                        ),
+                        visualTransformation = if (showOpenAiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showOpenAiKey = !showOpenAiKey }) {
+                                Icon(
+                                    imageVector = if (showOpenAiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showOpenAiKey) "Hide OpenAI key" else "Show OpenAI key"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("openai_api_key_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeOpenAiKeyInput(readClipboardText())
+                                if (cleaned.isBlank()) {
+                                    openAiPasteNotice = if (language == SathiLanguage.BN) "ক্লিপবোর্ডে কোনো OpenAI চাবি নেই।" else "Clipboard is empty."
+                                } else {
+                                    openAiKeyInput = cleaned
+                                    openAiPasteNotice = if (language == SathiLanguage.BN) "চাবি পেস্ট হয়েছে! এখন সংরক্ষণ ও যাচাই চাপুন।" else "Key pasted! Tap Save & Verify."
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("paste_openai_key_button")
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeOpenAiKeyInput(openAiKeyInput)
+                                openAiKeyInput = cleaned
+                                openAiPasteNotice = null
+                                viewModel.saveAndVerifyOpenAiApiKey(cleaned)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .testTag("save_openai_key_button")
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও যাচাই" else "Save & Verify", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (localSettings.openAiApiKey.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    openAiKeyInput = ""
+                                    openAiPasteNotice = null
+                                    viewModel.saveAndVerifyOpenAiApiKey("")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.72f)
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (!openAiPasteNotice.isNullOrBlank()) {
+                        Text(openAiPasteNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    when (val os = openAiKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "OpenAI চাবি #১ যাচাই হচ্ছে..." else "Verifying OpenAI Key #1...", style = MaterialTheme.typography.bodySmall)
+                        is GoogleKeyCheckState.Connected -> Text("✓ ${os.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        is GoogleKeyCheckState.Failed -> Text(os.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        GoogleKeyCheckState.Idle -> if (localSettings.openAiKeyVerified && localSettings.openAiApiKey.isNotBlank()) {
+                            Text(if (language == SathiLanguage.BN) "✓ OpenAI চাবি #১ সংরক্ষিত ও সক্রিয়" else "✓ OpenAI Key #1 active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    Text(
+                        text = if (language == SathiLanguage.BN) "ব্যাকআপ OpenAI চাবি #২ (লিমিট শেষ হলে অটো চালু)" else "Backup OpenAI Key #2 (Auto Failover)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedTextField(
+                        value = openAiBackupKeyInput,
+                        onValueChange = { raw ->
+                            openAiBackupKeyInput = SathiAiService.sanitizeOpenAiKeyInput(raw)
+                            openAiBackupPasteNotice = null
+                        },
+                        label = { Text(if (language == SathiLanguage.BN) "OpenAI ব্যাকআপ চাবি #২ (sk-...)" else "OpenAI Backup Key #2 (sk-...)") },
+                        placeholder = { Text("sk-...") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false
+                        ),
+                        visualTransformation = if (showOpenAiBackupKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showOpenAiBackupKey = !showOpenAiBackupKey }) {
+                                Icon(
+                                    imageVector = if (showOpenAiBackupKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showOpenAiBackupKey) "Hide backup OpenAI key" else "Show backup OpenAI key"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_openai_key_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeOpenAiKeyInput(readClipboardText())
+                                if (cleaned.isBlank()) {
+                                    openAiBackupPasteNotice = if (language == SathiLanguage.BN) "ক্লিপবোর্ডে কোনো OpenAI চাবি নেই।" else "Clipboard is empty."
+                                } else {
+                                    openAiBackupKeyInput = cleaned
+                                    openAiBackupPasteNotice = if (language == SathiLanguage.BN) "ব্যাকআপ চাবি পেস্ট হয়েছে! এখন সংরক্ষণ ও যাচাই চাপুন।" else "Backup key pasted! Tap Save Backup."
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("paste_backup_openai_key_button")
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeOpenAiKeyInput(openAiBackupKeyInput)
+                                openAiBackupKeyInput = cleaned
+                                openAiBackupPasteNotice = null
+                                viewModel.saveAndVerifyOpenAiBackupApiKey(cleaned)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .testTag("save_backup_openai_key_button")
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "ব্যাকআপ যাচাই" else "Save Backup", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (localSettings.openAiApiKeyBackup.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    openAiBackupKeyInput = ""
+                                    openAiBackupPasteNotice = null
+                                    viewModel.saveAndVerifyOpenAiBackupApiKey("")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.72f)
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (!openAiBackupPasteNotice.isNullOrBlank()) {
+                        Text(openAiBackupPasteNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    when (val obs = openAiBackupKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "OpenAI ব্যাকআপ চাবি #২ যাচাই হচ্ছে..." else "Verifying OpenAI Backup #2...", style = MaterialTheme.typography.bodySmall)
+                        is GoogleKeyCheckState.Connected -> Text("✓ ${obs.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        is GoogleKeyCheckState.Failed -> Text(obs.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        GoogleKeyCheckState.Idle -> if (localSettings.openAiBackupKeyVerified && localSettings.openAiApiKeyBackup.isNotBlank()) {
+                            Text(if (language == SathiLanguage.BN) "✓ OpenAI ব্যাকআপ চাবি #২ সক্রিয়" else "✓ OpenAI Backup Key #2 active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. MIDDLE SECTION: SEARCH API KEY (Live Google/Web Search + Direct Portals Launcher)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (language == SathiLanguage.BN) "৩. সার্চ API Key (লাইভ গুগল সার্চ)" else "3. Search API Key (Live Web Search)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { openProviderUrl("https://serper.dev/api-key") },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("get_search_api_key_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (language == SathiLanguage.BN) "API Key নিয়ে আসুন" else "Get API Key",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (language == SathiLanguage.BN) {
+                            "সব পোর্টালে এক ক্লিকে ঢুকুন (অ্যাকাউন্ট ও চাবি নিতে):"
+                        } else {
+                            "Quick launch all API portals in 1 tap:"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("all_api_portals_row"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val portals = listOf(
+                            Triple("Google", "https://aistudio.google.com/app/apikey", Color(0xFF38BDF8)),
+                            Triple("OpenAI", "https://platform.openai.com/api-keys", Color(0xFF10B981)),
+                            Triple(if (language == SathiLanguage.BN) "সার্চ" else "Search", "https://serper.dev/api-key", Color(0xFFF59E0B)),
+                            Triple("Voice", "https://elevenlabs.io/app/settings/api-keys", Color(0xFFA855F7))
+                        )
+                        portals.forEach { (label, url, accentColor) ->
+                            Surface(
+                                onClick = { openProviderUrl(url) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = accentColor.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = searchKeyInput,
+                        onValueChange = { raw ->
+                            searchKeyInput = WebSearchService.sanitizeSearchApiKeyInput(raw)
+                            searchPasteNotice = null
+                        },
+                        label = { Text(if (language == SathiLanguage.BN) "সার্চ API Key (Serper / tvly- / BSA)" else "Search API Key (Serper / tvly- / BSA)") },
+                        placeholder = { Text("Serper / tvly-... / BSA...") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false
+                        ),
+                        visualTransformation = if (showSearchKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showSearchKey = !showSearchKey }) {
+                                Icon(
+                                    imageVector = if (showSearchKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showSearchKey) "Hide Search API key" else "Show Search API key"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_api_key_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cleaned = WebSearchService.sanitizeSearchApiKeyInput(readClipboardText())
+                                if (cleaned.isBlank()) {
+                                    searchPasteNotice = if (language == SathiLanguage.BN) "ক্লিপবোর্ডে কোনো সার্চ চাবি নেই।" else "Clipboard is empty."
+                                } else {
+                                    searchKeyInput = cleaned
+                                    searchPasteNotice = if (language == SathiLanguage.BN) "সার্চ চাবি পেস্ট হয়েছে! এখন সংরক্ষণ ও যাচাই চাপুন।" else "Key pasted! Tap Save & Verify."
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("paste_search_key_button")
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                val cleaned = WebSearchService.sanitizeSearchApiKeyInput(searchKeyInput)
+                                searchKeyInput = cleaned
+                                searchPasteNotice = null
+                                viewModel.saveAndVerifySearchApiKey(cleaned)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .testTag("save_search_key_button")
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও যাচাই" else "Save & Verify", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (localSettings.searchApiKey.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    searchKeyInput = ""
+                                    searchPasteNotice = null
+                                    viewModel.saveAndVerifySearchApiKey("")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.72f)
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (!searchPasteNotice.isNullOrBlank()) {
+                        Text(searchPasteNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    when (val ss = searchKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "সার্চ চাবি যাচাই হচ্ছে..." else "Verifying Search key...", style = MaterialTheme.typography.bodySmall)
+                        is GoogleKeyCheckState.Connected -> Text("✓ ${ss.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        is GoogleKeyCheckState.Failed -> Text(ss.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        GoogleKeyCheckState.Idle -> if (localSettings.searchKeyVerified && localSettings.searchApiKey.isNotBlank()) {
+                            Text(if (language == SathiLanguage.BN) "✓ সার্চ API Key সংরক্ষিত ও সক্রিয়" else "✓ Search API Key active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. ELEVENLABS API KEY (Natural Voiceover TTS & Voice ID - Primary #1 + Backup #2)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (language == SathiLanguage.BN) "৪. ElevenLabs API Key (ভয়েসওভার)" else "4. ElevenLabs API Key (Voiceover)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { openProviderUrl("https://elevenlabs.io/app/settings/api-keys") },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("get_elevenlabs_api_key_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (language == SathiLanguage.BN) "API Key নিয়ে আসুন" else "Get API Key",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = elevenLabsKeyInput,
+                        onValueChange = { raw ->
+                            elevenLabsKeyInput = SathiAiService.sanitizeElevenLabsKeyInput(raw)
+                            elevenLabsPasteNotice = null
+                        },
+                        label = { Text(if (language == SathiLanguage.BN) "ElevenLabs চাবি #১ (sk_...)" else "ElevenLabs Key #1 (sk_...)") },
+                        placeholder = { Text("sk_...") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false
+                        ),
+                        visualTransformation = if (showElevenLabsKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showElevenLabsKey = !showElevenLabsKey }) {
+                                Icon(
+                                    imageVector = if (showElevenLabsKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showElevenLabsKey) "Hide ElevenLabs key" else "Show ElevenLabs key"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("elevenlabs_api_key_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeElevenLabsKeyInput(readClipboardText())
+                                if (cleaned.isBlank()) {
+                                    elevenLabsPasteNotice = if (language == SathiLanguage.BN) "ক্লিপবোর্ডে কোনো ElevenLabs চাবি নেই।" else "Clipboard is empty."
+                                } else {
+                                    elevenLabsKeyInput = cleaned
+                                    elevenLabsPasteNotice = if (language == SathiLanguage.BN) "চাবি পেস্ট হয়েছে! এখন সংরক্ষণ ও যাচাই চাপুন।" else "Key pasted! Tap Save & Verify."
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("paste_elevenlabs_key_button")
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeElevenLabsKeyInput(elevenLabsKeyInput)
+                                elevenLabsKeyInput = cleaned
+                                elevenLabsPasteNotice = null
+                                viewModel.saveAndVerifyElevenLabsApiKey(cleaned)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .testTag("save_elevenlabs_key_button")
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও যাচাই" else "Save & Verify", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (localSettings.elevenLabsApiKey.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    elevenLabsKeyInput = ""
+                                    elevenLabsPasteNotice = null
+                                    viewModel.saveAndVerifyElevenLabsApiKey("")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.72f)
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (!elevenLabsPasteNotice.isNullOrBlank()) {
+                        Text(elevenLabsPasteNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    when (val es = elevenLabsKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "ElevenLabs চাবি #১ যাচাই হচ্ছে..." else "Verifying ElevenLabs Key #1...", style = MaterialTheme.typography.bodySmall)
+                        is GoogleKeyCheckState.Connected -> Text("✓ ${es.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        is GoogleKeyCheckState.Failed -> Text(es.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        GoogleKeyCheckState.Idle -> if (localSettings.elevenLabsKeyVerified && localSettings.elevenLabsApiKey.isNotBlank()) {
+                            Text(if (language == SathiLanguage.BN) "✓ ElevenLabs ভয়েস চাবি #১ সংরক্ষিত ও সক্রিয়" else "✓ ElevenLabs Key #1 active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+                    Text(
+                        text = if (language == SathiLanguage.BN) "ব্যাকআপ ElevenLabs চাবি #২ (ক্রেডিট শেষ হলে অটো চালু)" else "Backup ElevenLabs Key #2 (Auto Failover)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedTextField(
+                        value = elevenLabsBackupKeyInput,
+                        onValueChange = { raw ->
+                            elevenLabsBackupKeyInput = SathiAiService.sanitizeElevenLabsKeyInput(raw)
+                            elevenLabsBackupPasteNotice = null
+                        },
+                        label = { Text(if (language == SathiLanguage.BN) "ElevenLabs ব্যাকআপ চাবি #২ (sk_...)" else "ElevenLabs Backup Key #2 (sk_...)") },
+                        placeholder = { Text("sk_...") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            autoCorrectEnabled = false
+                        ),
+                        visualTransformation = if (showElevenLabsBackupKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showElevenLabsBackupKey = !showElevenLabsBackupKey }) {
+                                Icon(
+                                    imageVector = if (showElevenLabsBackupKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showElevenLabsBackupKey) "Hide backup ElevenLabs key" else "Show backup ElevenLabs key"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_elevenlabs_key_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeElevenLabsKeyInput(readClipboardText())
+                                if (cleaned.isBlank()) {
+                                    elevenLabsBackupPasteNotice = if (language == SathiLanguage.BN) "ক্লিপবোর্ডে কোনো ElevenLabs চাবি নেই।" else "Clipboard is empty."
+                                } else {
+                                    elevenLabsBackupKeyInput = cleaned
+                                    elevenLabsBackupPasteNotice = if (language == SathiLanguage.BN) "ব্যাকআপ চাবি পেস্ট হয়েছে! এখন সংরক্ষণ ও যাচাই চাপুন।" else "Backup key pasted! Tap Save Backup."
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("paste_backup_elevenlabs_key_button")
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                val cleaned = SathiAiService.sanitizeElevenLabsKeyInput(elevenLabsBackupKeyInput)
+                                elevenLabsBackupKeyInput = cleaned
+                                elevenLabsBackupPasteNotice = null
+                                viewModel.saveAndVerifyElevenLabsBackupApiKey(cleaned)
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .testTag("save_backup_elevenlabs_key_button")
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "ব্যাকআপ যাচাই" else "Save Backup", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (localSettings.elevenLabsApiKeyBackup.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    elevenLabsBackupKeyInput = ""
+                                    elevenLabsBackupPasteNotice = null
+                                    viewModel.saveAndVerifyElevenLabsBackupApiKey("")
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(0.72f)
+                            ) {
+                                Text(if (language == SathiLanguage.BN) "মুছুন" else "Clear", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (!elevenLabsBackupPasteNotice.isNullOrBlank()) {
+                        Text(elevenLabsBackupPasteNotice.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    when (val ebs = elevenLabsBackupKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "ElevenLabs ব্যাকআপ চাবি #২ যাচাই হচ্ছে..." else "Verifying ElevenLabs Backup #2...", style = MaterialTheme.typography.bodySmall)
+                        is GoogleKeyCheckState.Connected -> Text("✓ ${ebs.message}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        is GoogleKeyCheckState.Failed -> Text(ebs.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        GoogleKeyCheckState.Idle -> if (localSettings.elevenLabsBackupKeyVerified && localSettings.elevenLabsApiKeyBackup.isNotBlank()) {
+                            Text(if (language == SathiLanguage.BN) "✓ ElevenLabs ব্যাকআপ চাবি #২ সক্রিয়" else "✓ ElevenLabs Backup Key #2 active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+
+                    // Optional ElevenLabs Voice ID / Voiceover preset
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = elevenLabsVoiceIdInput.isBlank(),
+                            onClick = {
+                                elevenLabsVoiceIdInput = ""
+                                viewModel.saveElevenLabsVoiceId("")
+                            },
+                            label = { Text(if (language == SathiLanguage.BN) "অটো ভয়েস" else "Auto", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = elevenLabsVoiceIdInput == "EXAVITQu4vr4xnSDxMaL",
+                            onClick = {
+                                elevenLabsVoiceIdInput = "EXAVITQu4vr4xnSDxMaL"
+                                viewModel.saveElevenLabsVoiceId("EXAVITQu4vr4xnSDxMaL")
+                            },
+                            label = { Text("Sarah (F)", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = elevenLabsVoiceIdInput == "pNInz6obpgDQGcFmaJgB",
+                            onClick = {
+                                elevenLabsVoiceIdInput = "pNInz6obpgDQGcFmaJgB"
+                                viewModel.saveElevenLabsVoiceId("pNInz6obpgDQGcFmaJgB")
+                            },
+                            label = { Text("Adam (M)", fontSize = 11.sp) }
                         )
                     }
-                    when (googleKeyCheckState) {
-                        is GoogleKeyCheckState.Connected -> {
-                            Text(
-                                text = "✓ ${(googleKeyCheckState as GoogleKeyCheckState.Connected).message}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = elevenLabsVoiceIdInput,
+                            onValueChange = { elevenLabsVoiceIdInput = it.trim() },
+                            label = {
+                                Text(if (language == SathiLanguage.BN) "Voice ID (ঐচ্ছিক - খালি রাখলে অটো)" else "Custom Voice ID (Optional)")
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("elevenlabs_voice_id_input")
+                        )
+                        OutlinedButton(
+                            onClick = { viewModel.saveElevenLabsVoiceId(elevenLabsVoiceIdInput) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        ) {
+                            Text(if (language == SathiLanguage.BN) "সেভ" else "Save")
                         }
-                        is GoogleKeyCheckState.Failed -> {
-                            Text(
-                                text = (googleKeyCheckState as GoogleKeyCheckState.Failed).message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        else -> Unit
                     }
                 }
             }

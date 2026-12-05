@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.media.audiofx.AcousticEchoCanceler
@@ -33,13 +34,21 @@ import com.example.model.SathiMood
 import com.example.model.SathiVoiceProfile
 import com.example.overlay.SathiScreenShareService
 import com.example.overlay.SathiWakeWordService
+import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 
 data class VoiceEngineState(
     val listening: Boolean = false,
@@ -100,10 +109,46 @@ class VoiceController(
     @Volatile
     private var startEndSoundsEnabled: Boolean = false
 
+    @Volatile
+    private var elevenLabsApiKey: String = ""
+
+    @Volatile
+    private var elevenLabsBackupApiKey: String = ""
+
+    @Volatile
+    private var elevenLabsVoiceId: String = ""
+
+    @Volatile
+    private var mediaPlayer: MediaPlayer? = null
+
+    @Volatile
+    private var activeElevenLabsJobId: String? = null
+
+    private val elevenLabsExecutor = Executors.newSingleThreadExecutor()
+    private val ttsHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
     // Real-time barge-in voice activity monitor while TTS speaks
     private val bargeInMonitorRunning = AtomicBoolean(false)
     @Volatile
     private var bargeInThread: Thread? = null
+
+    fun setElevenLabsApiKey(rawKey: String) {
+        elevenLabsApiKey = SathiAiService.sanitizeElevenLabsKeyInput(rawKey)
+    }
+
+    fun setElevenLabsBackupApiKey(rawKey: String) {
+        elevenLabsBackupApiKey = SathiAiService.sanitizeElevenLabsKeyInput(rawKey)
+    }
+
+    fun setElevenLabsVoiceId(rawVoiceId: String) {
+        elevenLabsVoiceId = rawVoiceId.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(48)
+    }
 
     private val speechAudioAttributes: AudioAttributes by lazy {
         AudioAttributes.Builder()
@@ -1031,8 +1076,9 @@ class VoiceController(
             autoResumeLiveAfter = autoResumeLiveAfter,
             allowCustomVoice = true
         )
+        val useElevenLabs = (elevenLabsApiKey.isNotBlank() || elevenLabsBackupApiKey.isNotBlank()) && isNetworkConnected()
         val engine = tts
-        if (engine == null || !_state.value.ttsReady) {
+        if (!useElevenLabs && (engine == null || !_state.value.ttsReady)) {
             pendingSpeakRequest = req
             if (engine == null) {
                 initTts()
@@ -1070,6 +1116,180 @@ class VoiceController(
     }
 
     private fun speakInternal(req: PendingSpeakRequest) {
+        val keys = listOf(elevenLabsApiKey, elevenLabsBackupApiKey)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (keys.isNotEmpty() && isNetworkConnected()) {
+            speakWithElevenLabsAsync(req, keys)
+            return
+        }
+        speakWithAndroidTts(req)
+    }
+
+    private fun speakWithElevenLabsAsync(req: PendingSpeakRequest, apiKeys: List<String>) {
+        clearTtsSafetyWatchdog()
+        stopMediaPlayerOnly()
+        liveAutoListenAfterTts = req.autoResumeLiveAfter && _state.value.liveSessionActive && _state.value.autoVoiceEnabled
+        val jobId = UUID.randomUUID().toString()
+        activeElevenLabsJobId = jobId
+        activeUtteranceId = jobId
+        activeUtteranceRequest = req
+        activeUtteranceStartMs = System.currentTimeMillis()
+        _state.value = _state.value.copy(speaking = true)
+
+        val defaultVoiceId = if (req.voiceProfile == SathiVoiceProfile.FEMALE) {
+            "EXAVITQu4vr4xnSDxMaL" // Sarah — natural expressive female voice
+        } else {
+            "pNInz6obpgDQGcFmaJgB" // Adam — warm clear male voice
+        }
+        val customVoice = elevenLabsVoiceId.takeIf { it.length >= 10 }
+        val voiceCandidates = listOfNotNull(customVoice, defaultVoiceId).distinct()
+
+        elevenLabsExecutor.execute {
+            try {
+                if (activeElevenLabsJobId != jobId) return@execute
+                val payload = JSONObject().apply {
+                    put("text", req.text.take(1600))
+                    put("model_id", "eleven_multilingual_v2")
+                    put(
+                        "voice_settings",
+                        JSONObject().apply {
+                            put("stability", 0.5)
+                            put("similarity_boost", 0.75)
+                        }
+                    )
+                }.toString()
+
+                var audioBytes: ByteArray? = null
+                keyLoop@ for (apiKey in apiKeys) {
+                    if (activeElevenLabsJobId != jobId) return@execute
+                    for (voiceId in voiceCandidates) {
+                        val httpReq = Request.Builder()
+                            .url("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
+                            .addHeader("xi-api-key", apiKey)
+                            .addHeader("Accept", "audio/mpeg")
+                            .post(payload.toRequestBody("application/json".toMediaType()))
+                            .build()
+                        val outcome = runCatching {
+                            ttsHttpClient.newCall(httpReq).execute().use { resp ->
+                                if (resp.isSuccessful) {
+                                    resp.code to resp.body?.bytes()
+                                } else {
+                                    resp.code to null
+                                }
+                            }
+                        }.getOrNull()
+                        val bytes = outcome?.second
+                        if (bytes != null && bytes.size >= 256) {
+                            audioBytes = bytes
+                            break@keyLoop
+                        }
+                        val code = outcome?.first ?: 0
+                        // If key itself is unauthorized/exhausted (401/402/403/429), immediately fail over to next key
+                        if (code in setOf(401, 402, 403, 429)) {
+                            break
+                        }
+                        // If custom voice returned 400/404, try default voiceId on the same key
+                    }
+                }
+                if (activeElevenLabsJobId != jobId) return@execute
+
+                if (audioBytes == null || audioBytes.size < 256) {
+                    mainHandler.post {
+                        if (activeElevenLabsJobId == jobId) {
+                            activeElevenLabsJobId = null
+                            speakWithAndroidTts(req)
+                        }
+                    }
+                    return@execute
+                }
+
+                val outFile = File(appContext.cacheDir, "sathi_el_tts_$jobId.mp3")
+                outFile.writeBytes(audioBytes)
+                mainHandler.post {
+                    if (activeElevenLabsJobId != jobId) {
+                        runCatching { outFile.delete() }
+                        return@post
+                    }
+                    try {
+                        requestTtsAudioFocus()
+                        val mp = MediaPlayer().apply {
+                            setAudioAttributes(speechAudioAttributes)
+                            setDataSource(outFile.absolutePath)
+                            setOnCompletionListener {
+                                runCatching { outFile.delete() }
+                                if (activeElevenLabsJobId == jobId) {
+                                    activeElevenLabsJobId = null
+                                    stopMediaPlayerOnly()
+                                    stopBargeInMonitor()
+                                    clearTtsSafetyWatchdog()
+                                    abandonTtsAudioFocus()
+                                    activeUtteranceId = null
+                                    activeUtteranceRequest = null
+                                    _state.value = _state.value.copy(speaking = false)
+                                    scheduleAutoResumeAfterSpeech()
+                                }
+                            }
+                            setOnErrorListener { _, _, _ ->
+                                runCatching { outFile.delete() }
+                                if (activeElevenLabsJobId == jobId) {
+                                    activeElevenLabsJobId = null
+                                    stopMediaPlayerOnly()
+                                    speakWithAndroidTts(req)
+                                }
+                                true
+                            }
+                            prepare()
+                            start()
+                        }
+                        mediaPlayer = mp
+                        startBargeInMonitor()
+                        val timeoutMs = (req.text.length * 140L).coerceIn(8000L, 50000L)
+                        val watchdog = Runnable {
+                            if (activeElevenLabsJobId == jobId && _state.value.speaking) {
+                                activeElevenLabsJobId = null
+                                stopMediaPlayerOnly()
+                                stopBargeInMonitor()
+                                abandonTtsAudioFocus()
+                                activeUtteranceId = null
+                                activeUtteranceRequest = null
+                                _state.value = _state.value.copy(speaking = false)
+                                scheduleAutoResumeAfterSpeech()
+                            }
+                        }
+                        ttsSafetyWatchdogRunnable = watchdog
+                        mainHandler.postDelayed(watchdog, timeoutMs)
+                    } catch (_: Exception) {
+                        runCatching { outFile.delete() }
+                        if (activeElevenLabsJobId == jobId) {
+                            activeElevenLabsJobId = null
+                            stopMediaPlayerOnly()
+                            speakWithAndroidTts(req)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                mainHandler.post {
+                    if (activeElevenLabsJobId == jobId) {
+                        activeElevenLabsJobId = null
+                        speakWithAndroidTts(req)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopMediaPlayerOnly() {
+        val mp = mediaPlayer
+        mediaPlayer = null
+        if (mp != null) {
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
+    }
+
+    private fun speakWithAndroidTts(req: PendingSpeakRequest) {
         val engine = tts
         if (engine == null || !_state.value.ttsReady) {
             pendingSpeakRequest = req
@@ -1193,6 +1413,8 @@ class VoiceController(
     private fun stopSpeakingInternal() {
         clearTtsSafetyWatchdog()
         stopBargeInMonitor()
+        activeElevenLabsJobId = null
+        stopMediaPlayerOnly()
         abandonTtsAudioFocus()
         activeUtteranceId = null
         activeUtteranceRequest = null
@@ -1237,15 +1459,18 @@ class VoiceController(
     fun release() {
         liveAutoListenAfterTts = false
         pendingSpeakRequest = null
+        activeElevenLabsJobId = null
         clearPendingRetry()
         clearSpeechWatchdogs()
         clearTtsSafetyWatchdog()
         pendingSpeakRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingSpeakRunnable = null
         stopBargeInMonitor()
+        runCatching { elevenLabsExecutor.shutdownNow() }
         mainHandler.post {
             try {
                 releaseRecognizerImmediately()
+                stopMediaPlayerOnly()
                 abandonTtsAudioFocus()
                 tts?.stop()
                 tts?.shutdown()

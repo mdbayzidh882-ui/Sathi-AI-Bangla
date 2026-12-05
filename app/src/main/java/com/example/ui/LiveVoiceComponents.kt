@@ -379,12 +379,23 @@ fun DancingVoiceOrb(
                         color = Color.White,
                         strokeWidth = 2.5.dp
                     )
-                    muted -> Icon(
-                        imageVector = Icons.Default.MicOff,
-                        contentDescription = "Microphone muted",
-                        tint = Color.White,
-                        modifier = Modifier.size(orbSize * 0.44f)
-                    )
+                    muted -> {
+                        // Calm dimmed bars when muted — no mic glyph overlay
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((orbSize * 0.05f).coerceAtLeast(3.dp))
+                        ) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .width((orbSize * 0.07f).coerceAtLeast(3.dp))
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.48f))
+                                )
+                            }
+                        }
+                    }
                     speaking || listening -> {
                         val heights = listOf(bar1, bar2, bar3, bar4, bar5)
                         val maxBarHeight = orbSize * 0.40f
@@ -404,12 +415,7 @@ fun DancingVoiceOrb(
                             }
                         }
                     }
-                    else -> Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = "Tap to start voice conversation",
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(orbSize * 0.36f)
-                    )
+                    else -> Unit // Pure selected Theme Orb + halo & top wave animation with no mic icon
                 }
             }
         }
@@ -521,14 +527,42 @@ fun LiveVoiceChatScreen(
     }
 
     if (showQuickKeyDialog) {
-        AlertDialog(
+        androidx.compose.ui.window.Dialog(
             onDismissRequest = { showQuickKeyDialog = false },
-            icon = { Icon(Icons.Default.VpnKey, contentDescription = null) },
-            title = {
-                Text(if (language == SathiLanguage.BN) "Google API Key ও অ্যাডমিন" else "Google API Key & Admin")
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 20.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VpnKey,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (language == SathiLanguage.BN) "Google API Key ও অ্যাডমিন" else "Google API Key & Admin",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     Text(
                         text = if (language == SathiLanguage.BN) {
                             "বস, আপনার Google AI চাবি পেস্ট করে যাচাই করলে সাথী সরাসরি জেমিনির মতো সম্পূর্ণ শক্তি পাবে।"
@@ -538,6 +572,7 @@ fun LiveVoiceChatScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
                     OutlinedTextField(
                         value = quickKeyInput,
                         onValueChange = {
@@ -561,6 +596,7 @@ fun LiveVoiceChatScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -581,44 +617,69 @@ fun LiveVoiceChatScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(if (language == SathiLanguage.BN) "পেস্ট" else "Paste")
                         }
-                        if (isOwnerAdmin) {
-                            OutlinedButton(
-                                onClick = {
-                                    showQuickKeyDialog = false
-                                    onOpenAdminPanel()
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (language == SathiLanguage.BN) "অ্যাডমিন" else "Admin")
-                            }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://aistudio.google.com/app/apikey")
+                                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (language == SathiLanguage.BN) "API Key নিয়ে আসুন" else "Get API Key",
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
                     }
+
+                    if (isOwnerAdmin) {
+                        OutlinedButton(
+                            onClick = {
+                                showQuickKeyDialog = false
+                                onOpenAdminPanel()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (language == SathiLanguage.BN) "অ্যাডমিন প্যানেল" else "Admin Panel")
+                        }
+                    }
+
                     if (!keyPasteNotice.isNullOrBlank()) {
                         Text(keyPasteNotice.orEmpty(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
                     when (val ks = googleKeyCheckState) {
+                        is GoogleKeyCheckState.Verifying -> Text(if (language == SathiLanguage.BN) "যাচাই হচ্ছে..." else "Verifying...", style = MaterialTheme.typography.labelMedium)
                         is GoogleKeyCheckState.Connected -> Text("✓ ${ks.message}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         is GoogleKeyCheckState.Failed -> Text(ks.message, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                         else -> Unit
                     }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.saveAndVerifyGoogleApiKey(quickKeyInput)
-                    showQuickKeyDialog = false
-                }) {
-                    Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও চালু" else "Save & Verify")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showQuickKeyDialog = false }) {
-                    Text(if (language == SathiLanguage.BN) "বন্ধ" else "Close")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showQuickKeyDialog = false }) {
+                            Text(if (language == SathiLanguage.BN) "বন্ধ" else "Close")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(onClick = {
+                            viewModel.saveAndVerifyGoogleApiKey(quickKeyInput)
+                        }) {
+                            Text(if (language == SathiLanguage.BN) "সংরক্ষণ ও চালু" else "Save & Verify")
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     val liveQuickPrompts = if (language == SathiLanguage.BN) {

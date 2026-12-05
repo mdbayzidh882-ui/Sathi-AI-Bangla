@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import com.example.core.BitmapUtils
+import com.example.core.SathiAiProviderMode
 import com.example.core.SathiPreferences
 import com.example.model.MemoryCategory
 import com.example.model.PhoneActionType
@@ -57,22 +58,88 @@ data class VideoAnalysisOutcome(
 )
 
 class SathiAiService(
-    private val packManager: OfflinePackManager? = null
+    private val packManager: OfflinePackManager? = null,
+    private val customHttpClient: OkHttpClient? = null
 ) {
     private var storyCursor = 0
     private var jokeCursor = 0
     private var chatCursor = 0
 
-    @Volatile
-    private var cachedWorkingModel: String? = null
-
+    private val workingModelByKey = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val discoveredModelsCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val rateLimitedUntilMsByKey = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        customHttpClient ?: OkHttpClient.Builder()
             .connectTimeout(18, TimeUnit.SECONDS)
             .readTimeout(40, TimeUnit.SECONDS)
             .build()
+    }
+
+    internal enum class CandidateProvider { GEMINI, OPENAI }
+
+    internal data class ProviderKeySlot(
+        val provider: CandidateProvider,
+        val key: String,
+        val label: String
+    )
+
+    internal fun clearKeyCooldown(rawKey: String) {
+        val k1 = sanitizeApiKeyInput(rawKey)
+        val k2 = sanitizeOpenAiKeyInput(rawKey)
+        if (k1.isNotBlank()) rateLimitedUntilMsByKey.remove(k1)
+        if (k2.isNotBlank()) rateLimitedUntilMsByKey.remove(k2)
+        if (rawKey.isNotBlank()) rateLimitedUntilMsByKey.remove(rawKey.trim())
+    }
+
+    internal fun markKeyRateLimited(cleanKey: String, cooldownMs: Long = 60_000L) {
+        if (cleanKey.isNotBlank()) {
+            rateLimitedUntilMsByKey[cleanKey] = System.currentTimeMillis() + cooldownMs
+        }
+    }
+
+    internal fun isKeyOnCooldown(cleanKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val until = rateLimitedUntilMsByKey[cleanKey] ?: return false
+        if (nowMs >= until) {
+            rateLimitedUntilMsByKey.remove(cleanKey)
+            return false
+        }
+        return true
+    }
+
+    internal fun buildOrderedKeySlots(
+        mode: SathiAiProviderMode,
+        geminiPrimary: String,
+        geminiBackup: String,
+        openAiPrimary: String,
+        openAiBackup: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<ProviderKeySlot> {
+        val g1 = sanitizeApiKeyInput(geminiPrimary)
+        val g2 = sanitizeApiKeyInput(geminiBackup).takeIf { it.isNotBlank() && it != g1 }.orEmpty()
+        val o1 = sanitizeOpenAiKeyInput(openAiPrimary)
+        val o2 = sanitizeOpenAiKeyInput(openAiBackup).takeIf { it.isNotBlank() && it != o1 }.orEmpty()
+
+        val rawList = when (mode) {
+            SathiAiProviderMode.GOOGLE_ONLY -> buildList {
+                if (g1.isNotBlank()) add(ProviderKeySlot(CandidateProvider.GEMINI, g1, "Google #1"))
+                if (g2.isNotBlank()) add(ProviderKeySlot(CandidateProvider.GEMINI, g2, "Google #2"))
+            }
+            SathiAiProviderMode.OPENAI_ONLY -> buildList {
+                if (o1.isNotBlank()) add(ProviderKeySlot(CandidateProvider.OPENAI, o1, "OpenAI #1"))
+                if (o2.isNotBlank()) add(ProviderKeySlot(CandidateProvider.OPENAI, o2, "OpenAI #2"))
+            }
+            SathiAiProviderMode.AUTO -> buildList {
+                if (g1.isNotBlank()) add(ProviderKeySlot(CandidateProvider.GEMINI, g1, "Google #1"))
+                if (g2.isNotBlank()) add(ProviderKeySlot(CandidateProvider.GEMINI, g2, "Google #2"))
+                if (o1.isNotBlank()) add(ProviderKeySlot(CandidateProvider.OPENAI, o1, "OpenAI #1"))
+                if (o2.isNotBlank()) add(ProviderKeySlot(CandidateProvider.OPENAI, o2, "OpenAI #2"))
+            }
+        }
+        if (rawList.size <= 1) return rawList
+        val ready = rawList.filter { !isKeyOnCooldown(it.key, nowMs) }
+        val cooled = rawList.filter { isKeyOnCooldown(it.key, nowMs) }
+        return ready + cooled
     }
 
     suspend fun generateCompanionReply(
@@ -89,7 +156,11 @@ class SathiAiService(
         batteryPercent: Int? = null,
         userProfileEnabled: Boolean = true,
         userTitle: String = "বস",
-        userBio: String = ""
+        userBio: String = "",
+        openAiApiKey: String = "",
+        aiProviderMode: SathiAiProviderMode = SathiAiProviderMode.AUTO,
+        geminiBackupApiKey: String = "",
+        openAiBackupApiKey: String = ""
     ): Result<SathiTurnResult> {
         var text = userMessage.trim()
         var lower = text.lowercase()
@@ -148,8 +219,17 @@ class SathiAiService(
             return Result.success(simpleTurn(reply, SathiMood.HAPPY))
         }
 
+        val orderedSlots = buildOrderedKeySlots(
+            mode = aiProviderMode,
+            geminiPrimary = apiKey,
+            geminiBackup = geminiBackupApiKey,
+            openAiPrimary = openAiApiKey,
+            openAiBackup = openAiBackupApiKey
+        )
+        val hasAnyAiKey = orderedSlots.isNotEmpty()
+
         // Self-capability queries (prevents "তুমি কি ওয়েব/গুগল সার্চ করতে পারো?" from triggering random Wikipedia results!)
-        detectCapabilitySelfQuery(lower, language, hasApiKey = apiKey.isNotBlank())?.let { capReply ->
+        detectCapabilitySelfQuery(lower, language, hasApiKey = hasAnyAiKey)?.let { capReply ->
             return Result.success(simpleTurn(capReply, SathiMood.HAPPY))
         }
 
@@ -158,10 +238,10 @@ class SathiAiService(
             return Result.success(simpleTurn(formatCurrentTimeAndDate(language), SathiMood.WARM))
         }
 
-        // 1. If web search results were already gathered, synthesize cleanly & helpfully
+        // 1. If web search results were already gathered, synthesize cleanly & helpfully across active mode + failover keys
         if (webSources.isNotEmpty()) {
             val topSources = webSources.filter { it.snippet.isNotBlank() || it.title.isNotBlank() }.take(3)
-            if (apiKey.isNotBlank()) {
+            if (hasAnyAiKey) {
                 val contextPrompt = buildString {
                     append("User question: \"$text\"\n\nVerified web search snippets:\n")
                     topSources.forEachIndexed { i, src ->
@@ -169,8 +249,9 @@ class SathiAiService(
                     }
                     append("\nSynthesize a clear, direct, accurate answer in the user's language based strictly on these verified facts without inventing details.")
                 }
-                val geminiAttempt = callGeminiRestWithSearch(
-                    apiKey = apiKey,
+                val webContextStr = topSources.joinToString("\n") { "- ${it.title}: ${it.snippet} (${it.url})" }
+                val synthResult = executeTextWithFailover(
+                    slots = orderedSlots,
                     userMessage = contextPrompt,
                     language = language,
                     userName = userName,
@@ -182,10 +263,11 @@ class SathiAiService(
                     batteryPercent = batteryPercent,
                     userProfileEnabled = userProfileEnabled,
                     userTitle = userTitle,
-                    userBio = userBio
+                    userBio = userBio,
+                    webContext = webContextStr
                 )
-                geminiAttempt.turn?.let { geminiGrounded ->
-                    return Result.success(geminiGrounded.copy(groundedSources = webSources.take(4)))
+                synthResult.turn?.let { grounded ->
+                    return Result.success(grounded.copy(groundedSources = webSources.take(4)))
                 }
             }
 
@@ -255,6 +337,7 @@ class SathiAiService(
         }
 
         val cleanKey = sanitizeApiKeyInput(apiKey)
+        val cleanOpenAiKey = sanitizeOpenAiKeyInput(openAiApiKey)
 
         // 3. Short greetings & casual check-ins only (do NOT hijack rich multi-word tasks or questions!)
         val isShortTurn = text.length <= 34 && !text.contains("?") && !shouldTriggerWebSearch(text, lower)
@@ -280,7 +363,7 @@ class SathiAiService(
             lower.contains("ক্লান্ত") || lower.contains("দুঃখ") || lower.contains("stress") ||
             lower.contains("রাগ") || lower.contains("বিরক্ত") || lower.contains("টেনশন") ||
             lower.contains("দুশ্চিন্তা") || lower.contains("অসহায়") || lower.contains("depressed")
-        if (isEmotionExpression && !wantsSongOrMedia && (cleanKey.isBlank() || text.length <= 28)) {
+        if (isEmotionExpression && !wantsSongOrMedia && (!hasAnyAiKey || text.length <= 28)) {
             val reply = when {
                 lower.contains("রাগ") || lower.contains("বিরক্ত") || lower.contains("angry") -> {
                     if (language == SathiLanguage.BN) {
@@ -496,24 +579,40 @@ class SathiAiService(
         val wantsSettingsSub = !isQuestion &&
             (lower.contains("সেটিংস") || lower.contains("সেটিংসে") || lower.contains("settings")) &&
             (lower.contains("যাও") || lower.contains("খোলো") || lower.contains("খুলো") ||
+                lower.contains("ওপেন") || lower.contains("অন কর") ||
                 lower.contains("open") || lower.contains("go to"))
-        if (!isQuestion && (wantsSettingsSub || lower.startsWith("open ") || lower.startsWith("launch ") ||
-                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("চালু করো") ||
-                lower.contains("ঢোকো") || lower.contains("ঢোকাও") || lower.contains("ঢুকো") || lower.contains("ঢুকে যাও"))
+        val directGameOrAppTarget = detectDirectAppLaunchTarget(text, lower, isQuestion)
+        if (!isQuestion && (wantsSettingsSub || directGameOrAppTarget != null ||
+                lower.startsWith("open ") || lower.startsWith("launch ") ||
+                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("খুলে") ||
+                lower.contains("ওপেন") || lower.contains("চালু কর") || lower.contains("অন কর") ||
+                lower.contains("স্টার্ট") || lower.contains("ঢোকো") || lower.contains("ঢোকাও") ||
+                lower.contains("ঢুকো") || lower.contains("ঢুকে যাও") || lower.contains("নিয়ে যাও"))
         ) {
-            val appName = text
-                .replace(Regex("(open|launch|go\\s+to)", RegexOption.IGNORE_CASE), "")
+            val appName = directGameOrAppTarget ?: text
+                .replace(Regex("(open|launch|start|go\\s+to)", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("(তুমি|আপনি|দয়া\\s*করে|দয়া\\s*করে|প্লিজ|একটু|আমাকে)"), " ")
+                .replace("খুলে দাও", "")
+                .replace("খুলে দিন", "")
                 .replace("খোলো", "")
                 .replace("খুলো", "")
+                .replace("ওপেন করো", "")
+                .replace("ওপেন", "")
+                .replace("চালু করে দাও", "")
                 .replace("চালু করো", "")
+                .replace("অন করে দাও", "")
+                .replace("অন করো", "")
+                .replace("স্টার্ট করো", "")
                 .replace("ঢোকো", "")
                 .replace("ঢোকাও", "")
                 .replace("ঢুকো", "")
                 .replace("ঢুকে যাও", "")
+                .replace("নিয়ে যাও", "")
                 .replace("সেটিংসে যাও", "সেটিংস")
                 .replace("যাও", "")
                 .replace("অ্যাপে", "")
                 .replace("অ্যাপ", "")
+                .replace("গেম", "")
                 .replace(Regex("\\s+এ(\\s+|$)"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
@@ -527,11 +626,14 @@ class SathiAiService(
             }
         }
 
-        // 10. Full Gemini Intelligence + Google Search Grounding (whenever Google API Key is set!)
+        // 10. Full Cloud AI Intelligence with 3 Modes + Auto Failover (Key #1 -> Backup Key #2 -> Cross-provider)
         val isDeviceAction = isExplicitPhoneControl(lower)
-        if (!isDeviceAction && cleanKey.isNotBlank()) {
-            val cloudOutcome = callGeminiRestWithSearch(
-                apiKey = cleanKey,
+        if (!isDeviceAction && orderedSlots.isNotEmpty()) {
+            val webContext = if (webSources.isNotEmpty()) {
+                webSources.joinToString("\n") { "- ${it.title}: ${it.snippet} (${it.url})" }
+            } else ""
+            val outcome = executeTextWithFailover(
+                slots = orderedSlots,
                 userMessage = text,
                 language = language,
                 userName = userName,
@@ -543,20 +645,20 @@ class SathiAiService(
                 batteryPercent = batteryPercent,
                 userProfileEnabled = userProfileEnabled,
                 userTitle = userTitle,
-                userBio = userBio
+                userBio = userBio,
+                webContext = webContext
             )
-            cloudOutcome.turn?.let { cloudTurn ->
+            outcome.turn?.let { cloudTurn ->
                 return Result.success(cloudTurn)
             }
-            // Surface explicit API key / quota errors cleanly rather than falling back silently to canned phrases
-            if (cloudOutcome.httpCode in listOf(400, 401, 403, 429)) {
+            if (outcome.httpCode in listOf(400, 401, 402, 403, 429) || outcome.errorMessage.isNotBlank()) {
                 return Result.failure(
                     IllegalStateException(
-                        cloudOutcome.errorMessage.ifBlank {
+                        outcome.errorMessage.ifBlank {
                             if (language == SathiLanguage.BN) {
-                                "Google API Key-তে সমস্যা (HTTP ${cloudOutcome.httpCode})। অনুগ্রহ করে সেটিংস বা চাবি আইকন থেকে নতুন করে যাচাই করুন।"
+                                "API Key-তে সমস্যা (HTTP ${outcome.httpCode})। অনুগ্রহ করে সেটিংস থেকে সঠিক চাবি যাচাই করুন।"
                             } else {
-                                "Google API Key rejected (HTTP ${cloudOutcome.httpCode}). Please verify your key in Settings."
+                                "API Key rejected (HTTP ${outcome.httpCode}). Please verify your key in Settings."
                             }
                         }
                     )
@@ -663,27 +765,48 @@ class SathiAiService(
         language: SathiLanguage,
         isScreenCapture: Boolean = false,
         apiKey: String = "",
-        screenTextContext: String = ""
+        screenTextContext: String = "",
+        openAiApiKey: String = "",
+        aiProviderMode: SathiAiProviderMode = SathiAiProviderMode.AUTO,
+        geminiBackupApiKey: String = "",
+        openAiBackupApiKey: String = ""
     ): Result<String> = withContext(Dispatchers.Default) {
         try {
             val safeBitmap = BitmapUtils.ensureSoftwareBitmap(bitmap)
 
-            if (apiKey.isNotBlank()) {
-                val combinedPrompt = buildString {
-                    if (question.isNotBlank()) append(question)
-                    if (screenTextContext.isNotBlank()) {
-                        if (isNotEmpty()) append("\n\n")
-                        append(screenTextContext)
-                    }
+            val combinedPrompt = buildString {
+                if (question.isNotBlank()) append(question)
+                if (screenTextContext.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(screenTextContext)
                 }
-                callGeminiVisionRest(
-                    apiKey = apiKey,
-                    bitmap = safeBitmap,
-                    question = combinedPrompt,
-                    language = language,
-                    isScreenCapture = isScreenCapture
-                )?.let { geminiReply ->
-                    return@withContext Result.success(geminiReply)
+            }
+            val slots = buildOrderedKeySlots(
+                mode = aiProviderMode,
+                geminiPrimary = apiKey,
+                geminiBackup = geminiBackupApiKey,
+                openAiPrimary = openAiApiKey,
+                openAiBackup = openAiBackupApiKey
+            )
+            for (slot in slots) {
+                val visionReply = when (slot.provider) {
+                    CandidateProvider.GEMINI -> callGeminiVisionRest(
+                        apiKey = slot.key,
+                        bitmap = safeBitmap,
+                        question = combinedPrompt,
+                        language = language,
+                        isScreenCapture = isScreenCapture
+                    )
+                    CandidateProvider.OPENAI -> callOpenAiVisionRest(
+                        apiKey = slot.key,
+                        bitmap = safeBitmap,
+                        question = combinedPrompt,
+                        language = language,
+                        isScreenCapture = isScreenCapture
+                    )
+                }
+                if (!visionReply.isNullOrBlank()) {
+                    return@withContext Result.success(visionReply)
                 }
             }
 
@@ -982,31 +1105,42 @@ class SathiAiService(
         instruction: String,
         input: String,
         language: SathiLanguage,
-        apiKey: String = ""
+        apiKey: String = "",
+        openAiApiKey: String = "",
+        aiProviderMode: SathiAiProviderMode = SathiAiProviderMode.AUTO,
+        geminiBackupApiKey: String = "",
+        openAiBackupApiKey: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val cleanInput = input.trim()
-            val cleanKey = sanitizeApiKeyInput(apiKey)
-            if (cleanKey.isNotBlank()) {
-                val langLabel = if (language == SathiLanguage.BN) "Bengali (বাংলা)" else "English"
-                val studioPrompt = buildString {
-                    append("Instruction: $instruction\n")
-                    append("User input: $cleanInput\n")
-                    append("Respond clearly, naturally, and completely in $langLabel. Do not use 'নমস্কার'.")
-                }
-                val geminiOut = callGeminiRestWithSearch(
-                    apiKey = cleanKey,
+            val langLabel = if (language == SathiLanguage.BN) "Bengali (বাংলা)" else "English"
+            val studioPrompt = buildString {
+                append("Instruction: $instruction\n")
+                append("User input: $cleanInput\n")
+                append("Respond clearly, naturally, and completely in $langLabel. Do not use 'নমস্কার'.")
+            }
+            val slots = buildOrderedKeySlots(
+                mode = aiProviderMode,
+                geminiPrimary = apiKey,
+                geminiBackup = geminiBackupApiKey,
+                openAiPrimary = openAiApiKey,
+                openAiBackup = openAiBackupApiKey
+            )
+            if (slots.isNotEmpty()) {
+                val out = executeTextWithFailover(
+                    slots = slots,
                     userMessage = studioPrompt,
                     language = language,
                     userName = "বন্ধু",
                     memories = emptyList(),
-                    recentHistory = emptyList()
+                    recentHistory = emptyList(),
+                    preferSearch = false
                 )
-                geminiOut.turn?.replyText?.takeIf { it.isNotBlank() }?.let { replyText ->
+                out.turn?.replyText?.takeIf { it.isNotBlank() }?.let { replyText ->
                     return@withContext Result.success(replyText)
                 }
-                if (geminiOut.httpCode in setOf(400, 401, 403, 429) && geminiOut.errorMessage.isNotBlank()) {
-                    return@withContext Result.failure(IllegalStateException(geminiOut.errorMessage))
+                if (out.httpCode in setOf(400, 401, 402, 403, 429) && out.errorMessage.isNotBlank()) {
+                    return@withContext Result.failure(IllegalStateException(out.errorMessage))
                 }
             }
 
@@ -1105,6 +1239,70 @@ class SathiAiService(
         val errorMessage: String = ""
     )
 
+    private suspend fun executeTextWithFailover(
+        slots: List<ProviderKeySlot>,
+        userMessage: String,
+        language: SathiLanguage,
+        userName: String,
+        memories: List<UserMemory>,
+        recentHistory: List<Pair<Boolean, String>>,
+        userEmotion: UserEmotion? = null,
+        customSystemPrompt: String = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT,
+        preferSearch: Boolean = true,
+        batteryPercent: Int? = null,
+        userProfileEnabled: Boolean = true,
+        userTitle: String = "বস",
+        userBio: String = "",
+        webContext: String = ""
+    ): GeminiCallResult {
+        var lastResult = GeminiCallResult()
+        for (slot in slots) {
+            val attempt = when (slot.provider) {
+                CandidateProvider.GEMINI -> callGeminiRestWithSearch(
+                    apiKey = slot.key,
+                    userMessage = userMessage,
+                    language = language,
+                    userName = userName,
+                    memories = memories,
+                    recentHistory = recentHistory,
+                    userEmotion = userEmotion,
+                    customSystemPrompt = customSystemPrompt,
+                    preferSearch = preferSearch,
+                    batteryPercent = batteryPercent,
+                    userProfileEnabled = userProfileEnabled,
+                    userTitle = userTitle,
+                    userBio = userBio
+                )
+                CandidateProvider.OPENAI -> callOpenAiChatRest(
+                    apiKey = slot.key,
+                    userMessage = userMessage,
+                    language = language,
+                    userName = userName,
+                    memories = memories,
+                    recentHistory = recentHistory,
+                    userEmotion = userEmotion,
+                    customSystemPrompt = customSystemPrompt,
+                    batteryPercent = batteryPercent,
+                    userProfileEnabled = userProfileEnabled,
+                    userTitle = userTitle,
+                    userBio = userBio,
+                    webContext = webContext
+                )
+            }
+            if (attempt.turn != null) {
+                clearKeyCooldown(slot.key)
+                return attempt
+            }
+            if (attempt.httpCode == 429 || attempt.httpCode == 402) {
+                markKeyRateLimited(slot.key)
+            }
+            if (lastResult.httpCode == 0 || attempt.httpCode != 0) {
+                lastResult = attempt
+            }
+        }
+        return lastResult
+    }
+
     private suspend fun callGeminiRestWithSearch(
         apiKey: String,
         userMessage: String,
@@ -1162,96 +1360,108 @@ class SathiAiService(
         val searchModes = if (preferSearch) listOf(true, false) else listOf(false)
         var lastCode = 0
         var lastDetail = ""
+        var quotaHits = 0
         val attemptedModels = mutableSetOf<String>()
 
         suspend fun runModelsAttempt(modelsToTry: List<String>): GeminiCallResult? {
             for (model in modelsToTry) {
                 if (!attemptedModels.add(model)) continue
                 for (useSearch in searchModes) {
-                    val thinkingOptions = if (model.startsWith("gemini-2.5")) listOf(true, false) else listOf(false)
-                    for (useThinking in thinkingOptions) {
-                        try {
-                            val genConfig = JSONObject().apply {
-                                put("temperature", 0.45)
-                                put("maxOutputTokens", 4096)
-                                if (useThinking) {
-                                    put("thinkingConfig", JSONObject().put("thinkingBudget", 512))
-                                }
+                    try {
+                        val genConfig = JSONObject().apply {
+                            put("temperature", 0.45)
+                            put("maxOutputTokens", 4096)
+                        }
+                        val payload = JSONObject().apply {
+                            put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
+                            put("contents", contents)
+                            put("generationConfig", genConfig)
+                            if (useSearch) {
+                                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
                             }
-                            val payload = JSONObject().apply {
-                                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
-                                put("contents", contents)
-                                put("generationConfig", genConfig)
-                                if (useSearch) {
-                                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-                                }
-                            }
-                            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-                            val req = Request.Builder()
-                                .url(url)
-                                .addHeader("x-goog-api-key", cleanKey)
-                                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                                .build()
+                        }
+                        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+                        val req = Request.Builder()
+                            .url(url)
+                            .addHeader("x-goog-api-key", cleanKey)
+                            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                            .build()
 
-                            httpClient.newCall(req).execute().use { resp ->
-                                if (!resp.isSuccessful) {
-                                    val code = resp.code
-                                    val errBody = resp.body?.string().orEmpty()
-                                    val parsedErr = runCatching {
-                                        JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
-                                    }.getOrDefault("")
-                                    if (lastCode == 0 || lastCode == 404 || code != 404) {
-                                        lastCode = code
-                                        if (parsedErr.isNotBlank()) lastDetail = parsedErr
-                                    }
-                                    if (code == 401 || code == 403) {
+                        httpClient.newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) {
+                                val code = resp.code
+                                val errBody = resp.body?.string().orEmpty()
+                                val parsedErr = runCatching {
+                                    JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
+                                }.getOrDefault("")
+                                if (lastCode != 429 && (lastCode == 0 || lastCode == 404 || code != 404)) {
+                                    lastCode = code
+                                    if (parsedErr.isNotBlank()) lastDetail = parsedErr
+                                }
+                                // Auth / invalid key -> fail fast so Auto Failover moves immediately to next key
+                                if (code == 401 || (code == 403 && !useSearch) ||
+                                    (code == 400 && parsedErr.contains("API key", ignoreCase = true))
+                                ) {
+                                    return GeminiCallResult(
+                                        turn = null,
+                                        httpCode = code,
+                                        errorMessage = formatGeminiHttpError(code, lastDetail, language)
+                                    )
+                                }
+                                // Quota exceeded -> try up to 4 models (so 2.5-flash / 2.5-flash-lite are always reached), then fail over
+                                if (code == 429) {
+                                    quotaHits++
+                                    if (quotaHits >= 4) {
                                         return GeminiCallResult(
                                             turn = null,
-                                            httpCode = code,
-                                            errorMessage = formatGeminiHttpError(code, lastDetail, language)
+                                            httpCode = 429,
+                                            errorMessage = formatGeminiHttpError(429, lastDetail, language)
                                         )
                                     }
+                                    // Skip plain/search duplicate on the same rate-limited model
                                     return@use
                                 }
-                                val body = resp.body?.string() ?: return@use
-                                val root = JSONObject(body)
-                                val cand = root.optJSONArray("candidates")?.optJSONObject(0) ?: return@use
-                                val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: return@use
-                                val reply = buildString {
-                                    for (i in 0 until parts.length()) {
-                                        val p = parts.optJSONObject(i) ?: continue
-                                        if (p.optBoolean("thought", false)) continue
-                                        val t = p.optString("text")
-                                        if (t.isNotBlank()) append(t)
-                                    }
-                                }.trim()
-                                if (reply.isBlank()) return@use
+                                return@use
+                            }
+                            val body = resp.body?.string() ?: return@use
+                            val root = JSONObject(body)
+                            val cand = root.optJSONArray("candidates")?.optJSONObject(0) ?: return@use
+                            val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: return@use
+                            val reply = buildString {
+                                for (i in 0 until parts.length()) {
+                                    val p = parts.optJSONObject(i) ?: continue
+                                    if (p.optBoolean("thought", false)) continue
+                                    val t = p.optString("text")
+                                    if (t.isNotBlank()) append(t)
+                                }
+                            }.trim()
+                            if (reply.isBlank()) return@use
 
-                                cachedWorkingModel = model
-                                val sources = mutableListOf<WebSource>()
-                                val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
-                                if (chunks != null) {
-                                    for (i in 0 until chunks.length()) {
-                                        val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
-                                        val uri = web.optString("uri").trim()
-                                        val title = web.optString("title").trim()
-                                        if (uri.startsWith("http")) {
-                                            sources.add(WebSource(title = title.ifBlank { uri }, snippet = "Google Search", url = uri))
-                                        }
+                            workingModelByKey[cleanKey] = model
+                            val sources = mutableListOf<WebSource>()
+                            val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
+                            if (chunks != null) {
+                                for (i in 0 until chunks.length()) {
+                                    val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                                    val uri = web.optString("uri").trim()
+                                    val title = web.optString("title").trim()
+                                    if (uri.startsWith("http")) {
+                                        sources.add(WebSource(title = title.ifBlank { uri }, snippet = "Google Search", url = uri))
                                     }
                                 }
-
-                                return GeminiCallResult(
-                                    turn = simpleTurn(
-                                        reply = reply,
-                                        mood = SathiMood.WARM,
-                                        sources = sources.distinctBy { it.url }.take(4)
-                                    )
-                                )
                             }
-                        } catch (_: Exception) {
+
+                            return GeminiCallResult(
+                                turn = simpleTurn(
+                                    reply = reply,
+                                    mood = SathiMood.WARM,
+                                    sources = sources.distinctBy { it.url }.take(4)
+                                )
+                            )
                         }
+                    } catch (_: Exception) {
                     }
+                    if (lastCode == 429) break
                 }
             }
             return null
@@ -1282,9 +1492,13 @@ class SathiAiService(
                 "Google API Key rejected or unauthorized (HTTP $code)$suffix. Please re-verify your key in Settings."
             }
             429 -> if (language == SathiLanguage.BN) {
-                "Google API-এর ফ্রি কোটা সাময়িকভাবে শেষ (HTTP 429)। একটু পরে আবার চেষ্টা করুন।"
+                if (detail.contains("limit: 0", ignoreCase = true) || detail.contains("free_tier", ignoreCase = true)) {
+                    "এই Google অ্যাকাউন্টে ফ্রি কোটা ০/সীমা শেষ (HTTP 429)। অন্য Gmail থেকে নতুন চাবি দিন বা অটো মোডে OpenAI ব্যবহার করুন।"
+                } else {
+                    "Google API-এর ফ্রি কোটা সাময়িকভাবে শেষ (HTTP 429)$suffix। একটু পরে চেষ্টা করুন বা ব্যাকআপ চাবি দিন।"
+                }
             } else {
-                "Google API quota temporarily exceeded (HTTP 429). Please retry shortly."
+                "Google API quota temporarily exceeded (HTTP 429)$suffix. Please retry shortly or use a backup key."
             }
             else -> if (language == SathiLanguage.BN) {
                 "Google সার্ভার ত্রুটি (HTTP $code)$suffix।"
@@ -1462,9 +1676,9 @@ class SathiAiService(
     private fun resolveCandidateModels(apiKey: String): List<String> {
         val discovered = discoveredModelsCache[apiKey].orEmpty()
         return buildList {
-            cachedWorkingModel?.let { add(it) }
-            addAll(discovered)
+            workingModelByKey[apiKey]?.let { add(it) }
             addAll(DEFAULT_GEMINI_MODELS)
+            addAll(discovered)
         }.distinct()
     }
 
@@ -1506,6 +1720,8 @@ class SathiAiService(
                         lowerId.contains("image") ||
                         lowerId.contains("robotics") ||
                         lowerId.contains("computer-use") ||
+                        lowerId.contains("deep-research") ||
+                        lowerId.contains("customtools") ||
                         lowerId.startsWith("gemini-1.") ||
                         lowerId.startsWith("gemini-2.0-")
                     if (!isExcluded && lowerId.contains("gemini")) {
@@ -1543,45 +1759,49 @@ class SathiAiService(
         var lastDetail = ""
         try {
             val discovery = discoverAvailableGenerateModels(cleanKey)
-            if (discovery.httpCode in setOf(400, 401, 403)) {
+            if (discovery.httpCode in setOf(400, 401, 403) &&
+                discovery.errorDetail.contains("API key not valid", ignoreCase = true)
+            ) {
                 val detailSuffix = if (discovery.errorDetail.isNotBlank()) " (${discovery.errorDetail.take(120)})" else ""
                 val msg = if (language == SathiLanguage.BN) {
-                    "চাবিটি সঠিক নয় বা Generative Language API চালু নেই (Code ${discovery.httpCode})$detailSuffix। Google AI Studio (aistudio.google.com) থেকে নতুন চাবি তৈরি করে পেস্ট করুন।"
+                    "Google API Key-টি সঠিক নয় (Code ${discovery.httpCode})$detailSuffix। Google AI Studio থেকে নতুন চাবি পেস্ট করুন।"
                 } else {
-                    "Invalid key or Generative Language API not enabled (HTTP ${discovery.httpCode})$detailSuffix."
+                    "Invalid Google API Key (HTTP ${discovery.httpCode})$detailSuffix."
                 }
                 return@withContext Result.failure(IllegalStateException(msg))
             }
 
-            val models = (discovery.models + DEFAULT_GEMINI_MODELS).distinct().take(8)
+            // Probe free-tier-friendly stable Flash models FIRST before zero-quota preview/pro models
+            val models = (DEFAULT_GEMINI_MODELS + discovery.models).distinct().take(8)
             for (model in models) {
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-                val probeWithSearch = JSONObject().apply {
+                val plainProbe = JSONObject().apply {
                     put(
                         "contents",
                         JSONArray().put(
                             JSONObject().apply {
                                 put("role", "user")
-                                put("parts", JSONArray().put(JSONObject().put("text", "Reply with only: OK")))
+                                put("parts", JSONArray().put(JSONObject().put("text", "OK")))
                             }
                         )
                     )
-                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                    put("generationConfig", JSONObject().put("maxOutputTokens", 8))
                 }
-                val req = Request.Builder()
+                val plainReq = Request.Builder()
                     .url(url)
                     .addHeader("x-goog-api-key", cleanKey)
-                    .post(probeWithSearch.toString().toRequestBody("application/json".toMediaType()))
+                    .post(plainProbe.toString().toRequestBody("application/json".toMediaType()))
                     .build()
 
-                httpClient.newCall(req).execute().use { resp ->
+                httpClient.newCall(plainReq).execute().use { resp ->
                     if (resp.isSuccessful) {
-                        cachedWorkingModel = model
+                        workingModelByKey[cleanKey] = model
+                        clearKeyCooldown(cleanKey)
                         return@withContext Result.success(
                             if (language == SathiLanguage.BN) {
-                                "সফলভাবে সংযুক্ত হয়েছে ($model)! এখন সাথী এআই সরাসরি Google সার্চ, জেমিনি বুদ্ধিমত্তা ও ছবি তৈরি করতে পারবে।"
+                                "Google চাবি সংযুক্ত হয়েছে ($model)! জেমিনি বুদ্ধিমত্তা ও ব্যাকআপ অটো-মোডের জন্য প্রস্তুত।"
                             } else {
-                                "Connected ($model)! Sathi AI is active for Google Search, Gemini AI, and image creation."
+                                "Google API Key connected ($model)! Gemini AI is active and ready."
                             }
                         )
                     }
@@ -1590,58 +1810,20 @@ class SathiAiService(
                     val parsedErr = runCatching {
                         JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("")
-                    if (lastCode == 0 || lastCode == 404 || code != 404) {
+                    if (lastCode != 429 && (lastCode == 0 || lastCode == 404 || code != 404)) {
                         lastCode = code
                         if (parsedErr.isNotBlank()) lastDetail = parsedErr
                     }
-
-                    if (code == 400 || code == 404) {
-                        val plainProbe = JSONObject().apply {
-                            put(
-                                "contents",
-                                JSONArray().put(
-                                    JSONObject().apply {
-                                        put("role", "user")
-                                        put("parts", JSONArray().put(JSONObject().put("text", "Reply with only: OK")))
-                                    }
-                                )
-                            )
-                        }
-                        val plainReq = Request.Builder()
-                            .url(url)
-                            .addHeader("x-goog-api-key", cleanKey)
-                            .post(plainProbe.toString().toRequestBody("application/json".toMediaType()))
-                            .build()
-                        httpClient.newCall(plainReq).execute().use { plainResp ->
-                            if (plainResp.isSuccessful) {
-                                cachedWorkingModel = model
-                                return@withContext Result.success(
-                                    if (language == SathiLanguage.BN) {
-                                        "Google চাবি সংযুক্ত হয়েছে ($model)! সাথী এআই সক্রিয় ও জ্ঞান ভান্ডার ডাউনলোডের জন্য প্রস্তুত।"
-                                    } else {
-                                        "Google API key connected ($model)! Sathi AI & Knowledge Brain sync are active."
-                                    }
-                                )
-                            }
-                            val plainCode = plainResp.code
-                            val plainErr = plainResp.body?.string().orEmpty()
-                            val parsedPlain = runCatching {
-                                JSONObject(plainErr).optJSONObject("error")?.optString("message").orEmpty()
-                            }.getOrDefault("")
-                            if (lastCode == 0 || lastCode == 404 || plainCode != 404) {
-                                lastCode = plainCode
-                                if (parsedPlain.isNotBlank()) lastDetail = parsedPlain
-                            }
-                        }
+                    if (code == 401 || (code == 400 && parsedErr.contains("API key", ignoreCase = true))) {
+                        return@withContext Result.failure(IllegalStateException(formatGeminiHttpError(code, lastDetail, language)))
                     }
                 }
             }
 
-            // If every generateContent probe hit 429/etc., but discovery itself returned valid models (HTTP 200),
-            // let the user know clearly without false 404 errors.
             if (discovery.models.isNotEmpty() && lastCode == 404) {
                 val fallbackModel = discovery.models.first()
-                cachedWorkingModel = fallbackModel
+                workingModelByKey[cleanKey] = fallbackModel
+                clearKeyCooldown(cleanKey)
                 return@withContext Result.success(
                     if (language == SathiLanguage.BN) {
                         "Google API চাবি যাচাই সম্পন্ন ($fallbackModel)! সাথী এআই প্রস্তুত।"
@@ -1659,9 +1841,13 @@ class SathiAiService(
                     "Invalid key or Generative Language API not enabled (HTTP $lastCode)$detailSuffix."
                 }
                 429 -> if (language == SathiLanguage.BN) {
-                    "এই চাবির ফ্রি কোটা সাময়িকভাবে পূর্ণ (HTTP 429)। কিছুক্ষণ পর চেষ্টা করুন অথবা নতুন প্রজেক্টের চাবি দিন।"
+                    if (lastDetail.contains("limit: 0", ignoreCase = true) || lastDetail.contains("free_tier", ignoreCase = true)) {
+                        "এই Google অ্যাকাউন্টে ফ্রি টিয়ার কোটা বন্ধ/পূর্ণ (limit: 0, HTTP 429)। একই Gmail-এ নতুন প্রজেক্ট না খুলে ভিন্ন Gmail থেকে চাবি নিন অথবা Cloud Billing (Pay-as-you-go) চালু করুন।"
+                    } else {
+                        "এই চাবির ফ্রি কোটা সাময়িকভাবে পূর্ণ (HTTP 429)$detailSuffix। অন্য Gmail থেকে ২য় ব্যাকআপ চাবি দিন অথবা OpenAI কী দিয়ে অটো মোড চালু রাখুন।"
+                    }
                 } else {
-                    "Rate limit or quota exceeded (HTTP 429). Please wait or use another key."
+                    "Rate limit or quota exceeded (HTTP 429)$detailSuffix. Try a key from a different Google account, enable Billing, or add Backup Key #2."
                 }
                 else -> if (language == SathiLanguage.BN) {
                     "Google সার্ভারে সংযোগ করা যায়নি (HTTP $lastCode)$detailSuffix।"
@@ -1680,6 +1866,373 @@ class SathiAiService(
                     }
                 )
             )
+        }
+    }
+
+    suspend fun verifyOpenAiApiKey(
+        apiKey: String,
+        language: SathiLanguage = SathiLanguage.BN
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = sanitizeOpenAiKeyInput(apiKey)
+        if (cleanKey.isBlank() || cleanKey.length < 16 || cleanKey.any { it.isWhitespace() }) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    if (language == SathiLanguage.BN) {
+                        "সঠিক OpenAI API Key দিন (sk-... দিয়ে শুরু, ফাঁকা জায়গা ছাড়া)।"
+                    } else {
+                        "Please paste a valid OpenAI API Key starting with sk- without spaces."
+                    }
+                )
+            )
+        }
+        try {
+            // Probe chat completions directly (supports scoped project keys without models.read AND verifies live quota)
+            var lastCode = 0
+            var lastDetail = ""
+            val probeModels = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o")
+            for (model in probeModels) {
+                val probeBody = JSONObject().apply {
+                    put("model", model)
+                    put("max_tokens", 8)
+                    put(
+                        "messages",
+                        JSONArray().put(JSONObject().put("role", "user").put("content", "OK"))
+                    )
+                }
+                val chatReq = Request.Builder()
+                    .url("https://api.openai.com/v1/chat/completions")
+                    .addHeader("Authorization", "Bearer $cleanKey")
+                    .post(probeBody.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(chatReq).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        clearKeyCooldown(cleanKey)
+                        return@withContext Result.success(
+                            if (language == SathiLanguage.BN) {
+                                "OpenAI চাবি সফলভাবে সংযুক্ত হয়েছে ($model)! GPT চ্যাট ও ভিশন প্রস্তুত।"
+                            } else {
+                                "OpenAI key connected ($model)! GPT chat & vision are active."
+                            }
+                        )
+                    }
+                    val code = resp.code
+                    val detail = runCatching {
+                        JSONObject(resp.body?.string().orEmpty()).optJSONObject("error")?.optString("message").orEmpty()
+                    }.getOrDefault("")
+                    lastCode = code
+                    if (detail.isNotBlank()) lastDetail = detail
+                    if (code == 401 || code == 403 || code == 429) {
+                        val msg = when (code) {
+                            401, 403 -> if (language == SathiLanguage.BN) {
+                                "OpenAI API Key সঠিক নয় বা বাতিল হয়েছে (HTTP $code)${if (lastDetail.isNotBlank()) " (${lastDetail.take(100)})" else ""}।"
+                            } else {
+                                "OpenAI API Key rejected (HTTP $code)${if (lastDetail.isNotBlank()) " (${lastDetail.take(100)})" else ""}."
+                            }
+                            else -> if (language == SathiLanguage.BN) {
+                                "OpenAI বিলিং/কোটা সীমা পূর্ণ (HTTP 429) — ব্যাকআপ চাবি বা অটো মোড ব্যবহার করুন।"
+                            } else {
+                                "OpenAI billing/quota limit reached (HTTP 429)."
+                            }
+                        }
+                        return@withContext Result.failure(IllegalStateException(msg))
+                    }
+                }
+            }
+            val msg = if (language == SathiLanguage.BN) {
+                "OpenAI সার্ভারে সংযোগ করা যায়নি (HTTP $lastCode) ${lastDetail.take(100)}।"
+            } else {
+                "Could not connect to OpenAI (HTTP $lastCode) ${lastDetail.take(100)}."
+            }
+            Result.failure(IllegalStateException(msg))
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    if (language == SathiLanguage.BN) {
+                        "নেটওয়ার্ক সমস্যার কারণে OpenAI যাচাই করা যায়নি—তবে চাবিটি সংরক্ষিত হয়েছে।"
+                    } else {
+                        "Network error while verifying OpenAI key (${e.localizedMessage.orEmpty()}), saved locally."
+                    }
+                )
+            )
+        }
+    }
+
+    suspend fun verifyElevenLabsApiKey(
+        apiKey: String,
+        language: SathiLanguage = SathiLanguage.BN
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = sanitizeElevenLabsKeyInput(apiKey)
+        if (cleanKey.isBlank() || cleanKey.length < 16 || cleanKey.any { it.isWhitespace() }) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    if (language == SathiLanguage.BN) {
+                        "সঠিক ElevenLabs API Key দিন (কোনো ফাঁকা জায়গা ছাড়া)।"
+                    } else {
+                        "Please paste a valid ElevenLabs API Key without spaces."
+                    }
+                )
+            )
+        }
+        try {
+            val endpoints = listOf(
+                "https://api.elevenlabs.io/v1/user",
+                "https://api.elevenlabs.io/v1/voices",
+                "https://api.elevenlabs.io/v1/models"
+            )
+            var lastCode = 0
+            var lastDetail = ""
+            for (url in endpoints) {
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("xi-api-key", cleanKey)
+                    .get()
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        return@withContext Result.success(
+                            if (language == SathiLanguage.BN) {
+                                "ElevenLabs API Key সংযুক্ত হয়েছে! এখন সাথী এআই প্রাকৃতিক কণ্ঠে কথা বলবে।"
+                            } else {
+                                "ElevenLabs API Key connected! Sathi AI will speak with ultra-natural voice."
+                            }
+                        )
+                    }
+                    lastCode = resp.code
+                    lastDetail = runCatching {
+                        JSONObject(resp.body?.string().orEmpty()).optJSONObject("detail")?.optString("message").orEmpty()
+                    }.getOrDefault("")
+                }
+            }
+            // Fallback probe for TTS-only scoped ElevenLabs keys
+            val ttsPayload = JSONObject().apply {
+                put("text", "OK")
+                put("model_id", "eleven_multilingual_v2")
+            }
+            val ttsReq = Request.Builder()
+                .url("https://api.elevenlabs.io/v1/text-to-speech/EXAVITQu4vr4xnSDxMaL")
+                .addHeader("xi-api-key", cleanKey)
+                .addHeader("Accept", "audio/mpeg")
+                .post(ttsPayload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            httpClient.newCall(ttsReq).execute().use { ttsResp ->
+                if (ttsResp.isSuccessful) {
+                    return@withContext Result.success(
+                        if (language == SathiLanguage.BN) {
+                            "ElevenLabs TTS API Key সংযুক্ত হয়েছে! প্রাকৃতিক ভয়েসওভার চালু।"
+                        } else {
+                            "ElevenLabs TTS API Key connected!"
+                        }
+                    )
+                }
+                lastCode = ttsResp.code
+                lastDetail = runCatching {
+                    JSONObject(ttsResp.body?.string().orEmpty()).optJSONObject("detail")?.optString("message").orEmpty()
+                }.getOrDefault(lastDetail)
+            }
+
+            val msg = when (lastCode) {
+                401, 403 -> if (language == SathiLanguage.BN) {
+                    "ElevenLabs API Key সঠিক নয় বা অনুমোদন নেই (HTTP $lastCode)${if (lastDetail.isNotBlank()) " ($lastDetail)" else ""}।"
+                } else {
+                    "Invalid ElevenLabs API Key (HTTP $lastCode)${if (lastDetail.isNotBlank()) " ($lastDetail)" else ""}."
+                }
+                402, 429 -> if (language == SathiLanguage.BN) {
+                    "ElevenLabs ভয়েস ক্রেডিট বা কোটা সীমা পূর্ণ (HTTP $lastCode)। ২য় ব্যাকআপ চাবি দিন।"
+                } else {
+                    "ElevenLabs credit or quota limit reached (HTTP $lastCode)."
+                }
+                else -> if (language == SathiLanguage.BN) {
+                    "ElevenLabs সার্ভারে সংযোগ করা যায়নি (HTTP $lastCode)।"
+                } else {
+                    "Could not reach ElevenLabs (HTTP $lastCode)."
+                }
+            }
+            Result.failure(IllegalStateException(msg))
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    if (language == SathiLanguage.BN) {
+                        "নেটওয়ার্ক সমস্যার কারণে ElevenLabs যাচাই করা যায়নি—তবে চাবিটি সংরক্ষিত হয়েছে।"
+                    } else {
+                        "Network error while verifying ElevenLabs key (${e.localizedMessage.orEmpty()}), saved locally."
+                    }
+                )
+            )
+        }
+    }
+
+    private suspend fun callOpenAiChatRest(
+        apiKey: String,
+        userMessage: String,
+        language: SathiLanguage,
+        userName: String,
+        memories: List<UserMemory>,
+        recentHistory: List<Pair<Boolean, String>>,
+        userEmotion: UserEmotion? = null,
+        customSystemPrompt: String = SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT,
+        batteryPercent: Int? = null,
+        userProfileEnabled: Boolean = true,
+        userTitle: String = "বস",
+        userBio: String = "",
+        webContext: String = ""
+    ): GeminiCallResult = withContext(Dispatchers.IO) {
+        val cleanKey = sanitizeOpenAiKeyInput(apiKey)
+        if (cleanKey.isBlank()) return@withContext GeminiCallResult()
+
+        val langName = if (language == SathiLanguage.BN) "Bengali (বাংলা)" else "English"
+        val memorySummary = if (memories.isNotEmpty()) {
+            memories.take(8).joinToString("; ") { "${it.title}: ${it.content}" }
+        } else ""
+        val sysText = buildString {
+            append(customSystemPrompt.trim().ifBlank { SathiPreferences.DEFAULT_BOSS_SYSTEM_PROMPT })
+            append(" You are Sathi AI (সাথী এআই), created by Mohammad Bayzid Hasan.")
+            append(" Strict Accuracy: Answer exactly what the user asks without guessing or contradicting.")
+            append(" Never say 'নমস্কার'. Respond cleanly in $langName.")
+            if (userProfileEnabled) {
+                val honorific = userTitle.ifBlank { "বস" }
+                append(" Address the user respectfully as '$honorific' (profile name: $userName).")
+                if (userBio.isNotBlank()) append(" User bio: $userBio.")
+            }
+            if (batteryPercent != null) append(" Battery: $batteryPercent%.")
+            if (userEmotion != null) append(" Emotion: ${userEmotion.labelEn}.")
+            if (memorySummary.isNotBlank()) append(" Saved memories: $memorySummary.")
+            if (webContext.isNotBlank()) append("\nLive web snippets:\n$webContext")
+        }
+
+        val messagesArr = JSONArray().put(
+            JSONObject().put("role", "system").put("content", sysText)
+        )
+        recentHistory.takeLast(8).forEach { (isUser, msg) ->
+            val trimmed = msg.trim()
+            if (trimmed.isNotEmpty()) {
+                messagesArr.put(
+                    JSONObject()
+                        .put("role", if (isUser) "user" else "assistant")
+                        .put("content", trimmed.take(2500))
+                )
+            }
+        }
+        messagesArr.put(JSONObject().put("role", "user").put("content", userMessage.trim()))
+
+        val models = listOf("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o")
+        var lastCode = 0
+        var lastDetail = ""
+        for (model in models) {
+            try {
+                val payload = JSONObject().apply {
+                    put("model", model)
+                    put("messages", messagesArr)
+                    put("temperature", 0.45)
+                    put("max_tokens", 1600)
+                }
+                val req = Request.Builder()
+                    .url("https://api.openai.com/v1/chat/completions")
+                    .addHeader("Authorization", "Bearer $cleanKey")
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastCode = resp.code
+                        lastDetail = runCatching {
+                            JSONObject(resp.body?.string().orEmpty()).optJSONObject("error")?.optString("message").orEmpty()
+                        }.getOrDefault("")
+                        if (lastCode == 401 || lastCode == 403) {
+                            return@withContext GeminiCallResult(
+                                turn = null,
+                                httpCode = lastCode,
+                                errorMessage = if (language == SathiLanguage.BN) {
+                                    "OpenAI API Key সঠিক নয় বা বাতিল হয়েছে (HTTP $lastCode)।"
+                                } else {
+                                    "OpenAI API Key rejected (HTTP $lastCode)."
+                                }
+                            )
+                        }
+                        return@use
+                    }
+                    val body = resp.body?.string() ?: return@use
+                    val text = JSONObject(body)
+                        .optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("message")
+                        ?.optString("content")
+                        ?.trim()
+                        .orEmpty()
+                    if (text.isNotBlank()) {
+                        return@withContext GeminiCallResult(turn = simpleTurn(text, SathiMood.WARM))
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val errMsg = if (lastCode == 429) {
+            if (language == SathiLanguage.BN) "OpenAI কোটা শেষ (HTTP 429)।" else "OpenAI quota exceeded (HTTP 429)."
+        } else if (lastCode != 0) {
+            if (language == SathiLanguage.BN) "OpenAI ত্রুটি (HTTP $lastCode) ${lastDetail.take(90)}" else "OpenAI error (HTTP $lastCode) ${lastDetail.take(90)}"
+        } else ""
+        GeminiCallResult(turn = null, httpCode = lastCode, errorMessage = errMsg)
+    }
+
+    private suspend fun callOpenAiVisionRest(
+        apiKey: String,
+        bitmap: Bitmap,
+        question: String,
+        language: SathiLanguage,
+        isScreenCapture: Boolean
+    ): String? = withContext(Dispatchers.IO) {
+        val cleanKey = sanitizeOpenAiKeyInput(apiKey)
+        if (cleanKey.isBlank()) return@withContext null
+        val scaled = if (bitmap.width > 1024 || bitmap.height > 1024) {
+            val ratio = 1024f / maxOf(bitmap.width, bitmap.height)
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else bitmap
+        val baos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+        val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+        val promptText = buildString {
+            if (language == SathiLanguage.BN) {
+                append(if (isScreenCapture) "এই ফোনের স্ক্রিনে কী দেখা যাচ্ছে তা সহজ বাংলায় বুঝিয়ে বলো।" else "এই ছবিটিতে কী আছে তা স্পষ্ট বাংলায় বর্ণনা করো।")
+            } else {
+                append(if (isScreenCapture) "Explain what is shown on this phone screen clearly." else "Describe what is visible in this photo clearly.")
+            }
+            if (question.isNotBlank()) append("\nUser question: $question")
+        }
+        val contentArr = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", promptText))
+            .put(
+                JSONObject().put("type", "image_url").put(
+                    "image_url",
+                    JSONObject().put("url", "data:image/jpeg;base64,$b64")
+                )
+            )
+        val payload = JSONObject().apply {
+            put("model", "gpt-4o-mini")
+            put("max_tokens", 900)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", contentArr)))
+        }
+        return@withContext try {
+            val req = Request.Builder()
+                .url("https://api.openai.com/v1/chat/completions")
+                .addHeader("Authorization", "Bearer $cleanKey")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val body = resp.body?.string() ?: return@withContext null
+                JSONObject(body)
+                    .optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?.optString("content")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -1706,11 +2259,43 @@ class SathiAiService(
     )
 
     companion object {
+        fun detectDirectAppLaunchTarget(
+            text: String,
+            lower: String,
+            isQuestion: Boolean
+        ): String? {
+            if (isQuestion) return null
+            val hasActionVerb = lower.startsWith("open ") || lower.startsWith("launch ") ||
+                lower.startsWith("start ") || lower.startsWith("play ") ||
+                lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("খুলে") ||
+                lower.contains("ওপেন") || lower.contains("চালু") || lower.contains("অন কর") ||
+                lower.contains("স্টার্ট") || lower.contains("ঢোকো") || lower.contains("ঢোকাও") ||
+                lower.contains("ঢুকো") || lower.contains("খেলব") || lower.contains("খেলি") ||
+                lower.contains("নিয়ে যাও") || lower.contains("যাও")
+            val wordCount = text.split(Regex("\\s+")).count { it.isNotBlank() }
+            val shortCommand = wordCount <= 3 && !text.contains("?")
+            if (!hasActionVerb && !shortCommand) return null
+            return when {
+                lower.contains("free fire") || lower.contains("freefire") ||
+                    lower.contains("ফ্রি ফায়ার") || lower.contains("ফ্রি ফায়ার") ||
+                    lower.contains("ফ্রিফায়ার") || lower.contains("ফ্রিফায়ার") ||
+                    Regex("\\bff\\b").containsMatchIn(lower) -> "Free Fire"
+                lower.contains("youtube") || lower.contains("ইউটিউব") -> "YouTube"
+                lower.contains("facebook") || lower.contains("ফেসবুক") || Regex("\\bfb\\b").containsMatchIn(lower) -> "Facebook"
+                lower.contains("instagram") || lower.contains("ইনস্টাগ্রাম") || lower.contains("ইন্সটাগ্রাম") -> "Instagram"
+                lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("হোয়াটসঅ্যাপ") -> "WhatsApp"
+                lower.contains("messenger") || lower.contains("মেসেঞ্জার") || lower.contains("ম্যাসেঞ্জার") -> "Messenger"
+                else -> null
+            }
+        }
+
         fun isExplicitPhoneControl(lower: String): Boolean {
             val isInfoQuestion = lower.contains("কীভাবে") || lower.contains("কিভাবে") || lower.contains("সম্পর্কে") ||
                 lower.contains("মালিক কে") || lower.contains("ইতিহাস") || lower.contains("why ") ||
                 lower.contains("how to ") || lower.contains("what is ")
-            if (isInfoQuestion && !lower.contains("খোলো") && !lower.contains("চালাও") && !lower.contains("open ")) {
+            if (isInfoQuestion && !lower.contains("খোলো") && !lower.contains("খুলে") &&
+                !lower.contains("চালাও") && !lower.contains("ওপেন") && !lower.contains("open ")
+            ) {
                 return false
             }
             return lower.contains("flashlight") || lower.contains("torch") || lower.contains("ফ্ল্যাশ") || lower.contains("টর্চ") ||
@@ -1722,32 +2307,44 @@ class SathiAiService(
                 lower.contains("youtube") || lower.contains("ইউটিউব") ||
                 lower.contains("সং প্লে") || lower.contains("গান প্লে") || lower.contains("গান চালা") ||
                 lower.contains("play song") || lower.contains("play a song") || lower.contains("play music") ||
-                lower.contains("হোম স্ক্রিন") || lower.contains("home screen") || lower.contains("go home") ||
+                lower.contains("হোম স্ক্রিন") || lower.contains("হোম পেজ") || lower.contains("ফোনের হোম") ||
+                lower.contains("home screen") || lower.contains("home page") || lower.contains("go home") ||
                 lower.contains("ব্যাক যাও") || lower.contains("go back") ||
                 lower.contains("টাস্ক সেট") || lower.contains("add task") || lower.contains("set task") ||
                 lower.contains("মর্নিং ব্রিফিং") || lower.contains("morning briefing") ||
                 lower.contains("সেটিংসে যাও") || lower.contains("সেটিংস খোলো") ||
                 lower.contains("facebook") || lower.contains("ফেসবুক") ||
-                lower.contains("instagram") || lower.contains("ইনস্টাগ্রাম") ||
+                lower.contains("instagram") || lower.contains("ইনস্টাগ্রাম") || lower.contains("ইন্সটাগ্রাম") ||
                 lower.contains("tiktok") || lower.contains("টিকটক") ||
                 lower.contains("messenger") || lower.contains("মেসেঞ্জার") || lower.contains("ম্যাসেঞ্জার") ||
                 lower.contains("whatsapp") || lower.contains("হোয়াটসঅ্যাপ") || lower.contains("হোয়াটসঅ্যাপ") ||
-                lower.startsWith("open ") || lower.contains("খোলো") || lower.contains("চালু করো") || lower.contains("ঢোকো")
+                lower.contains("free fire") || lower.contains("freefire") ||
+                lower.contains("ফ্রি ফায়ার") || lower.contains("ফ্রি ফায়ার") ||
+                lower.contains("ফ্রিফায়ার") || lower.contains("ফ্রিফায়ার") ||
+                lower.startsWith("open ") || lower.contains("খোলো") || lower.contains("খুলে") ||
+                lower.contains("ওপেন") || lower.contains("চালু কর") || lower.contains("অন কর") ||
+                lower.contains("ঢোকো") || lower.contains("ঢোকাও")
         }
 
         fun detectSystemNavAction(
             lower: String,
             language: SathiLanguage
         ): SathiTurnResult? {
-            if (lower.contains("কীভাবে") || lower.contains("কিভাবে") || lower.contains("how to")) return null
-            val wantsHome = lower.contains("হোম স্ক্রিন") || lower.contains("হোমে যাও") ||
-                lower.contains("হোম পেজে যাও") || lower.contains("home screen") ||
-                Regex("\\bgo\\s+home\\b").containsMatchIn(lower)
+            if (lower.contains("কীভাবে") || lower.contains("কিভাবে") || lower.contains("how to") ||
+                lower.contains("কি?") || lower.contains("কী?")
+            ) {
+                return null
+            }
+            val wantsHome = lower.contains("হোম স্ক্রিন") || lower.contains("হোম পেজ") ||
+                lower.contains("ফোনের হোম") || lower.contains("হোমে যাও") ||
+                lower.contains("হোমে নিয়ে যাও") || lower.contains("হোম পেজে") ||
+                lower.contains("home screen") || lower.contains("home page") ||
+                Regex("\\b(go|open|back\\s+to)\\s+(the\\s+)?home\\b").containsMatchIn(lower)
             if (wantsHome) {
                 val reply = if (language == SathiLanguage.BN) {
-                    "জি বস, ফোনের হোম স্ক্রিনে নিয়ে যাচ্ছি।"
+                    "জি বস, ফোনের হোম পেজে নিয়ে যাচ্ছি।"
                 } else {
-                    "Taking you back to the home screen, Boss."
+                    "Taking you back to your phone's home screen, Boss."
                 }
                 return SathiTurnResult(
                     replyText = reply,
@@ -2226,10 +2823,12 @@ class SathiAiService(
             val isInfoQuery = (isInformationalQuestion(text, lower) ||
                 lower.contains("সুবিধা")) &&
                 !lower.contains("এসএমএস") && !lower.contains("মেসেজ") && !lower.contains("খোঁজো") &&
-                !lower.contains("খোলো") && !lower.contains("ঢোকো")
+                !lower.contains("খোলো") && !lower.contains("খুলে") && !lower.contains("ওপেন") &&
+                !lower.contains("ঢোকো") && !lower.contains("open ")
             if (isInfoQuery && explicitPlatform == null) return null
             if (isInfoQuery && explicitPlatform != null && !lower.contains("এসএমএস") && !lower.contains("মেসেজ") &&
-                !lower.contains("খোঁজো") && !lower.contains("খোলো") && !lower.contains("ঢোকো")
+                !lower.contains("খোঁজো") && !lower.contains("খোলো") && !lower.contains("খুলে") &&
+                !lower.contains("ওপেন") && !lower.contains("ঢোকো") && !lower.contains("open ")
             ) {
                 return null
             }
@@ -2238,7 +2837,11 @@ class SathiAiService(
                 lower.contains("খুজ") || lower.contains("সার্চ") || lower.contains("বের কর") ||
                 lower.contains("search") || lower.contains("find")
             val isCreativeAsk = lower.contains("গল্প") || lower.contains("কৌতুক") || lower.contains("কবিতা") || lower.contains("খবর")
-            val directedTell = !isCreativeAsk && !isInfoQuery &&
+            val isOpenIntentPhrase = lower.contains("খোলো") || lower.contains("খুলো") || lower.contains("খুলে") ||
+                lower.contains("ওপেন") || lower.contains("চালু কর") || lower.contains("অন কর") ||
+                lower.contains("ঢোকো") || lower.contains("ঢোকাও") || lower.contains("ঢুকো") ||
+                lower.contains("open ") || lower.contains("launch ")
+            val directedTell = !isCreativeAsk && !isInfoQuery && !isOpenIntentPhrase &&
                 !lower.contains("আমাকে") && !lower.contains("তোমাকে") && !lower.contains("আপনাকে") &&
                 (
                     Regex("([^\\s,।!?]{2,22})(?:-কে|কে)\\s+(?:(?:হোয়াটসঅ্যাপে|হোয়াটসঅ্যাপে|মেসেঞ্জারে|ম্যাসেঞ্জারে|ফেসবুকে|একটু)\\s+)*(?:বলো|জানাও|জানিয়ে দাও)")
@@ -2412,6 +3015,20 @@ class SathiAiService(
             val stripped = raw.replace(Regex("[\\s\\u200B-\\u200D\\uFEFF\"']+"), "").trim()
             val extracted = Regex("AIza[0-9A-Za-z_\\-]{16,}").find(stripped)?.value
             return extracted ?: stripped
+        }
+
+        fun sanitizeOpenAiKeyInput(raw: String): String {
+            val stripped = raw.replace(Regex("[\\s\\u200B-\\u200D\\uFEFF\"']+"), "").trim()
+            val extracted = Regex("sk-[0-9A-Za-z_\\-]{16,}").find(stripped)?.value
+            return extracted ?: stripped
+        }
+
+        fun sanitizeElevenLabsKeyInput(raw: String): String {
+            val stripped = raw.replace(Regex("[\\s\\u200B-\\u200D\\uFEFF\"']+"), "").trim()
+            val skExtracted = Regex("sk_[0-9A-Za-z_\\-]{16,}").find(stripped)?.value
+            if (skExtracted != null) return skExtracted
+            val hexExtracted = Regex("[0-9a-fA-F]{32}").find(stripped)?.value
+            return hexExtracted ?: stripped
         }
 
         fun detectCapabilitySelfQuery(

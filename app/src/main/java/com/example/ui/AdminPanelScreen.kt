@@ -212,6 +212,8 @@ fun AdminPanelScreen(
 
                     AdminTab.GOOGLE_KEY -> AdminGoogleKeyTab(
                         savedKey = localSettings.customGeminiApiKey,
+                        savedBackupKey = localSettings.customGeminiApiKeyBackup,
+                        activeModeLabel = localSettings.aiProviderMode.labelBn,
                         checkState = googleKeyCheckState,
                         onSaveAndVerify = { viewModel.saveAndVerifyGoogleApiKey(it) },
                         onClear = { viewModel.saveAndVerifyGoogleApiKey("") }
@@ -758,6 +760,8 @@ internal fun maskApiKeyPreview(key: String): String {
 @Composable
 private fun AdminGoogleKeyTab(
     savedKey: String,
+    savedBackupKey: String,
+    activeModeLabel: String,
     checkState: GoogleKeyCheckState,
     onSaveAndVerify: (String) -> Unit,
     onClear: () -> Unit
@@ -809,10 +813,18 @@ private fun AdminGoogleKeyTab(
                         )
                     }
                     Text(
-                        text = if (savedKey.isNotBlank()) {
-                            "সংরক্ষিত চাবি: ${maskApiKeyPreview(savedKey)} — এখন সাথী সরাসরি Google Search দিয়ে উত্তর খুঁজতে পারবে এবং ছবিও বানাতে পারবে।"
-                        } else {
-                            "নিচে আপনার Google AI Studio-এর চাবি (API Key) কপি করে পেস্ট করুন। এতে কোনো Firebase সেটআপ ছাড়াই সাথী সরাসরি Google থেকে সার্চ করবে।"
+                        text = buildString {
+                            append(
+                                if (savedKey.isNotBlank()) {
+                                    "সংরক্ষিত চাবি #১: ${maskApiKeyPreview(savedKey)} — এখন সাথী সরাসরি Google Search দিয়ে উত্তর খুঁজতে পারবে।"
+                                } else {
+                                    "নিচে আপনার Google AI Studio-এর চাবি (API Key) কপি করে পেস্ট করুন। সেটিংস থেকে ২য় ব্যাকআপ চাবি, OpenAI ও সার্চ API Key-ও যোগ করতে পারবেন।"
+                                }
+                            )
+                            append("\nসক্রিয় এআই মোড: $activeModeLabel")
+                            if (savedBackupKey.isNotBlank()) {
+                                append(" • ব্যাকআপ #২: ${maskApiKeyPreview(savedBackupKey)}")
+                            }
                         },
                         style = MaterialTheme.typography.bodyMedium
                     )

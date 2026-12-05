@@ -786,6 +786,13 @@ class DeviceActionExecutor(context: Context) {
             displayEn = "Gmail"
         ),
         KnownAppAlias(
+            keywords = listOf("free fire", "freefire", "free fire max", "ফ্রি ফায়ার", "ফ্রি ফায়ার", "ফ্রিফায়ার", "ফ্রিফায়ার", "গেম ফ্রি ফায়ার", "ff"),
+            packages = listOf("com.dts.freefireth", "com.dts.freefiremax"),
+            webFallback = "https://ff.garena.com",
+            displayBn = "ফ্রি ফায়ার",
+            displayEn = "Free Fire"
+        ),
+        KnownAppAlias(
             keywords = listOf("play store", "প্লে স্টোর", "প্লেস্টোর"),
             packages = listOf("com.android.vending"),
             webFallback = "https://play.google.com/store",

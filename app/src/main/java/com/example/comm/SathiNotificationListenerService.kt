@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.example.core.SathiAiProviderMode
 import com.example.core.SathiPreferences
 import com.example.data.SathiAiService
 import com.example.model.SathiLanguage
@@ -39,6 +40,14 @@ class SathiNotificationListenerService : NotificationListenerService() {
     @Volatile
     private var cachedApiKey: String = ""
     @Volatile
+    private var cachedGeminiBackupKey: String = ""
+    @Volatile
+    private var cachedOpenAiApiKey: String = ""
+    @Volatile
+    private var cachedOpenAiBackupKey: String = ""
+    @Volatile
+    private var cachedAiProviderMode: SathiAiProviderMode = SathiAiProviderMode.AUTO
+    @Volatile
     private var cachedLanguage: SathiLanguage = SathiLanguage.BN
 
     override fun onCreate() {
@@ -48,6 +57,10 @@ class SathiNotificationListenerService : NotificationListenerService() {
             preferences.settingsFlow.collect { s ->
                 autoHandleEnabled = s.autoHandleIncomingComms
                 cachedApiKey = s.customGeminiApiKey
+                cachedGeminiBackupKey = s.customGeminiApiKeyBackup
+                cachedOpenAiApiKey = s.openAiApiKey
+                cachedOpenAiBackupKey = s.openAiApiKeyBackup
+                cachedAiProviderMode = s.aiProviderMode
                 cachedLanguage = SathiLanguage.fromCode(s.preferredLanguageFallback)
             }
         }
@@ -110,7 +123,11 @@ class SathiNotificationListenerService : NotificationListenerService() {
                     apiKey = cachedApiKey,
                     language = cachedLanguage,
                     aiService = aiService,
-                    autoRepliedViaSystem = answered
+                    autoRepliedViaSystem = answered,
+                    openAiApiKey = cachedOpenAiApiKey,
+                    aiProviderMode = cachedAiProviderMode,
+                    geminiBackupApiKey = cachedGeminiBackupKey,
+                    openAiBackupApiKey = cachedOpenAiBackupKey
                 )
             } else {
                 val quickDialogue = IncomingCommunicationManager.buildPoliteDialogueReply(
@@ -128,7 +145,11 @@ class SathiNotificationListenerService : NotificationListenerService() {
                     apiKey = cachedApiKey,
                     language = cachedLanguage,
                     aiService = aiService,
-                    autoRepliedViaSystem = replyAction != null
+                    autoRepliedViaSystem = replyAction != null,
+                    openAiApiKey = cachedOpenAiApiKey,
+                    aiProviderMode = cachedAiProviderMode,
+                    geminiBackupApiKey = cachedGeminiBackupKey,
+                    openAiBackupApiKey = cachedOpenAiBackupKey
                 )
                 val dialogueToSend = record?.sathiDialogueReply ?: quickDialogue
                 if (replyAction != null && dialogueToSend.isNotBlank()) {

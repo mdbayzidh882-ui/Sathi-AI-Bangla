@@ -40,6 +40,7 @@ interface SathiImageGenRepository {
 
 class GeminiRestImageGenRepository(
     private val apiKeyProvider: () -> String,
+    private val backupApiKeyProvider: () -> String = { "" },
     private val fallback: PlaceholderSathiImageGenRepository = PlaceholderSathiImageGenRepository()
 ) : SathiImageGenRepository {
 
@@ -58,8 +59,11 @@ class GeminiRestImageGenRepository(
         val cleanPrompt = prompt.trim().ifBlank {
             if (language == SathiLanguage.BN) "সুন্দর প্রকৃতির ছবি" else "Scenic sunrise landscape"
         }
-        val key = SathiAiService.sanitizeApiKeyInput(apiKeyProvider())
-        if (key.isNotBlank()) {
+        val keys = listOf(apiKeyProvider(), backupApiKeyProvider())
+            .map { SathiAiService.sanitizeApiKeyInput(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        for (key in keys) {
             tryGenerateWithGeminiRest(key, cleanPrompt, language, referenceBitmap)?.let { outcome ->
                 return@withContext Result.success(outcome)
             }

@@ -150,7 +150,8 @@ private fun SathiMainShell(
                     preferences = SathiPreferences(app),
                     networkMonitor = NetworkMonitor(app),
                     imageGenRepository = GeminiRestImageGenRepository(
-                        apiKeyProvider = { lateViewModel?.localSettings?.value?.customGeminiApiKey.orEmpty() }
+                        apiKeyProvider = { lateViewModel?.localSettings?.value?.customGeminiApiKey.orEmpty() },
+                        backupApiKeyProvider = { lateViewModel?.localSettings?.value?.customGeminiApiKeyBackup.orEmpty() }
                     )
                 )
             }
